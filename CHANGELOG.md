@@ -4,7 +4,8 @@
 
 ### Dependencies
 
-- Bump the dependencies group with 2 updates
+- Bump the pm-toolchain group across 1 directory with 3 updates
+- Bump the dependencies group with 2 updates ([#299](https://github.com/unbraind/pm-csv/pull/299))
 
 ## 2026.11.29 - 2026-11-29
 
