@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the dependencies group with 2 updates
+
 ## 2026.11.29 - 2026-11-29
 
 ### Dependencies
