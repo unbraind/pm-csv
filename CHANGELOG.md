@@ -4,7 +4,7 @@
 
 ### Dependencies
 
-- Bump @unbrained/pm-cli
+- Bump @unbrained/pm-cli from 2026.11.28 to 2026.11.29 in the pm-toolchain group ([#305](https://github.com/unbraind/pm-csv/pull/305))
 
 ## 2026.12.1 - 2026-12-02
 
