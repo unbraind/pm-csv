@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.6 - 2026-12-06
+
+### Dependencies
+
+- Bump minimatch from 11.0.9 to 11.0.10 ([#314](https://github.com/unbraind/pm-csv/pull/314))
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#313](https://github.com/unbraind/pm-csv/pull/313))
+- Bump the pm-github-workflows group with 2 updates ([#312](https://github.com/unbraind/pm-csv/pull/312))
+
 ## 2026.12.5 - 2026-12-05
 
 ### Dependencies
