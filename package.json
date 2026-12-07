@@ -68,8 +68,8 @@
     "@unbrained/pm-cli": ">=2026.11.5"
   },
   "devDependencies": {
-    "@babel/eslint-parser": "8.1.2",
-    "@babel/plugin-syntax-typescript": "8.0.3",
+    "@babel/eslint-parser": "8.1.5",
+    "@babel/plugin-syntax-typescript": "8.1.5",
     "@types/node": "26.6.11",
     "@unbrained/pm-cli": "2026.12.1",
     "eslint": "10.16.0",
