@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.8 - 2026-12-08
+
+### Dependencies
+
+- Bump the dependencies group with 2 updates ([#319](https://github.com/unbraind/pm-csv/pull/319))
+- Bump the codeql-action group across 1 directory with 2 updates ([#286](https://github.com/unbraind/pm-csv/pull/286))
+
 ## 2026.12.7 - 2026-12-07
 
 ### Closed
