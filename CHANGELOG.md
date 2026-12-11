@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026.12.11 - 2026-12-11
+
+### Closed
+
+- Closed: Daily Release workflow is failing ([pm-csv-github-2b408bfa2d7f-325](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-github-2b408bfa2d7f-325.toon))
+
+### Dependencies
+
+- Bump @unbrained/pm-cli ([#328](https://github.com/unbraind/pm-csv/pull/328))
+
 ## 2026.12.10 - 2026-12-10
 
 ### Other
