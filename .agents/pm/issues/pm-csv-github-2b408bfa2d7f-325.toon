@@ -6,17 +6,18 @@ status: closed
 priority: 2
 tags[3]: "gh:unbraind/pm-csv#325","github_author:github-actions[bot]",release-failure
 created_at: "2026-12-10T16:49:03Z"
-updated_at: "2026-12-11T18:22:24.373Z"
+updated_at: "2026-12-12T17:00:36.379Z"
 closed_at: "2026-12-11T10:58:50Z"
 completed_at: "2026-12-11T10:58:50Z"
 author: pm-github
+release: v2026.12.11
 close_reason: "Closed on GitHub as completed on 2026-12-11T10:58:50Z"
 github_close_reason: "Closed on GitHub as completed on 2026-12-11T10:58:50Z"
 github_closed_at: "2026-12-11T10:58:50Z"
 github_created_at: "2026-12-10T16:49:03Z"
 github_link_only: false
 github_number: 325
-github_release: ""
+github_release: v2026.12.11
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-11T10:58:50Z"
