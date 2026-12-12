@@ -1,0 +1,24 @@
+id: pm-csv-github-2b408bfa2d7f-330
+title: Daily Release workflow is failing
+description: "GH issue #330: https://github.com/unbraind/pm-csv/issues/330 · author @github-actions[bot] · state reason completed · created 2026-12-11T19:02:07Z · updated 2026-12-11T23:53:14Z"
+type: Issue
+status: closed
+priority: 2
+tags[3]: "gh:unbraind/pm-csv#330","github_author:github-actions[bot]",release-failure
+created_at: "2026-12-11T19:02:07Z"
+updated_at: "2026-12-12T17:00:36.674Z"
+closed_at: "2026-12-11T23:53:14Z"
+completed_at: "2026-12-11T23:53:14Z"
+author: pm-github
+close_reason: "Closed on GitHub as completed on 2026-12-11T23:53:14Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-11T23:53:14Z"
+github_closed_at: "2026-12-11T23:53:14Z"
+github_created_at: "2026-12-11T19:02:07Z"
+github_link_only: false
+github_number: 330
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-11T23:53:14Z"
+github_url: "https://github.com/unbraind/pm-csv/issues/330"
+body: "The `release` job of the Daily Release workflow failed.\n\n- Failing job: `release`\n- Run URL: https://github.com/unbraind/pm-csv/actions/runs/48843781077\n- Commit: b1211a079e2e72f6837a7174cf03c4cb5241b6a1\n- Date (UTC): 2026-12-11T19:02:05Z\n\n\n---\n\n### GitHub comments (3)\n\n> **@coderabbitai[bot]** (2026-12-11T19:02:44Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-csv#257 - ci: adopt the pinned reusable Daily Release [closed]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n> **@unbraind** (2026-12-11T19:31:57Z)\n>\n> The [failed job log](https://github.com/unbraind/pm-csv/actions/runs/48843781077/job/150224745921) narrows this down: prepare passed and the publish job was skipped. The **request** step refused to create/merge release metadata because main moved from `b1211a079e2e72f6837a7174cf03c4cb5241b6a1` to `9ec24b8f683e1249e312a55698982f0ae8ced211` (tracker-only #329) during preparation. The pinned reusable workflow's `restart_prepare` job passed and [the new-head retry](https://github.com/unbraind/pm-csv/actions/runs/48853740843) was preparing when checked. This is not a test failure or evidence of an npm/Bun failure. Leave the protected-base refusal in place; verify publication from the refreshed head before closing the release incident.\n\n> **@unbraind** (2026-12-11T23:53:14Z)\n>\n> Transient. The 19:02Z release run failed once, then four Daily Release runs (19:50Z, 20:07Z, 21:23Z and the next schedule) succeeded at the current main."
