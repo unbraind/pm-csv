@@ -35,7 +35,7 @@
     "pack:dry-run": "npm pack --dry-run",
     "accept:packed": "node scripts/accept-packed.ts",
     "changelog:full": "pm-changelog --dependency-updates --pm-root .agents/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --mode replace --output CHANGELOG.md --all-release-tags --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-csv/blob/main/.agents/pm --respect-item-release --include-empty",
-    "changelog:check": "npm run changelog:full -- --check --include-empty",
+    "changelog:check": "npm run changelog:full -- --check",
     "release:check": "npm run typecheck && npm run verify:release-workflow && npm run build && npm run lint && npm run duplicates && npm run docstring && npm run coverage && npm run audit:prod && npm run pack:dry-run && npm run accept:packed && npm run changelog:check && npm run verify:release-publish-attestation && npm run verify:release-changelog-date",
     "prepublishOnly": "npm run release:check",
     "release:notes": "pm-changelog --dependency-updates --pm-root .agents/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --stdout --since-previous-tag --until-release-tag --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-csv/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm --github-step-summary --include-empty",
