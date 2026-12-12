@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Keep changelog:check in the form release preparation writes ([pm-csv-p9m3](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/tasks/pm-csv-p9m3.toon))
+
+### Closed
+
+- Closed: Daily Release workflow is failing ([pm-csv-github-2b408bfa2d7f-330](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-github-2b408bfa2d7f-330.toon))
+
+### Dependencies
+
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#335](https://github.com/unbraind/pm-csv/pull/335))
+- Bump the pm-github-workflows group with 2 updates ([#334](https://github.com/unbraind/pm-csv/pull/334))
+- Bump the codeql-action group with 2 updates ([#333](https://github.com/unbraind/pm-csv/pull/333))
+
 ## 2026.12.11 - 2026-12-11
 
 ### Closed
