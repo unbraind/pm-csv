@@ -1,0 +1,25 @@
+id: pm-csv-github-2b408bfa2d7f-336
+title: Daily Release workflow is failing
+description: "GH issue #336: https://github.com/unbraind/pm-csv/issues/336 · author @github-actions[bot] · state reason completed · created 2026-12-12T18:41:36Z · updated 2026-12-12T21:06:28Z"
+type: Issue
+status: closed
+priority: 2
+tags[3]: "gh:unbraind/pm-csv#336","github_author:github-actions[bot]",release-failure
+created_at: "2026-12-12T18:41:36Z"
+updated_at: "2026-12-13T16:11:56.496Z"
+closed_at: "2026-12-12T21:06:28Z"
+completed_at: "2026-12-12T21:06:28Z"
+author: pm-github
+release: v2026.12.12
+close_reason: "Closed on GitHub as completed on 2026-12-12T21:06:28Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-12T21:06:28Z"
+github_closed_at: "2026-12-12T21:06:28Z"
+github_created_at: "2026-12-12T18:41:36Z"
+github_link_only: false
+github_number: 336
+github_release: v2026.12.12
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-12T21:06:28Z"
+github_url: "https://github.com/unbraind/pm-csv/issues/336"
+body: "The `release` job of the Daily Release workflow failed.\n\n- Failing job: `release`\n- Run URL: https://github.com/unbraind/pm-csv/actions/runs/49006401755\n- Commit: df83fcbeceee20c99b3ff7518e86e642a7c48686\n- Date (UTC): 2026-12-12T18:41:34Z\n\n\n---\n\n### GitHub comments (5)\n\n> **@coderabbitai[bot]** (2026-12-12T18:42:01Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-csv#257 - ci: adopt the pinned reusable Daily Release [closed]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!\n\n> **@github-actions[bot]** (2026-12-12T19:11:20Z)\n>\n> The `release` job of the Daily Release workflow failed.\n> \n> - Failing job: `release`\n> - Run URL: https://github.com/unbraind/pm-csv/actions/runs/49010555376\n> - Commit: bbcbf898e1aab5f35fb7c828f32ba0adfc80fcb1\n> - Date (UTC): 2026-12-12T19:11:17Z\n> \n\n> **@github-actions[bot]** (2026-12-12T19:21:59Z)\n>\n> The `release` job of the Daily Release workflow failed.\n> \n> - Failing job: `release`\n> - Run URL: https://github.com/unbraind/pm-csv/actions/runs/49011492050\n> - Commit: bbcbf898e1aab5f35fb7c828f32ba0adfc80fcb1\n> - Date (UTC): 2026-12-12T19:21:57Z\n> \n\n> **@unbraind** (2026-12-12T19:32:08Z)\n>\n> The latest [prepare job 150761968788](https://github.com/unbraind/pm-csv/actions/runs/49011492050/job/150761968788) at `bbcbf898e1aab5f35fb7c828f32ba0adfc80fcb1` reaches `release:check`, then fails test 5 in `test/release-workflow.test.ts` at line 53 with `ERR_ASSERTION` for `changelog:check`. Earlier in the same job the reusable PM Ops 2026.12.09 setup logs the empty-release policy change, and the logged initial `changelog:check` command has `--include-empty --check`. So this is the release-check test reading the later prepared script contract, not the initial changelog command failing and not a publish attempt. Capture the effective manifest at the release-check boundary and check both preview and preparation assertions without weakening the stable package policy or removing the test; publish was skipped.\n\n> **@unbraind** (2026-12-12T21:06:28Z)\n>\n> Fixed by #337. Since #335 moved the caller to PM Ops v2026.12.09, release preparation rewrote `changelog:check` from `npm run changelog:full -- --check --include-empty` to `... --check`, because changelog:full already supplies the flag. The literal-token release-workflow test then failed `release:check`. #337 keeps `changelog:check` in the prepared form and makes the test follow `npm run` delegation (the pm-github#361 rule). The re-dispatched Daily Release passed prepare and opened #339 (v2026.12.12)."
