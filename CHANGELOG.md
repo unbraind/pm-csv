@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Closed
+
+- Closed: Point the npm homepage at the package's website and link the author ([pm-csv-github-2b408bfa2d7f-197](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-github-2b408bfa2d7f-197.toon))
+- Closed: Daily Release workflow is failing ([pm-csv-github-2b408bfa2d7f-204](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-github-2b408bfa2d7f-204.toon))
+- Closed: Daily Release workflow is failing ([pm-csv-github-2b408bfa2d7f-208](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-github-2b408bfa2d7f-208.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group across 1 directory with 3 updates
+
 ## 2026.12.15 - 2026-12-15
 
 ### Dependencies
