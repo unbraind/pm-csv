@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.15 - 2026-12-15
+
+### Dependencies
+
+- Bump eslint ([#348](https://github.com/unbraind/pm-csv/pull/348))
+
 ## 2026.12.14 - 2026-12-14
 
 ### Closed
