@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.18 - 2026-12-18
+
+### Closed
+
+- Closed: Preserve published changelog sections through the PM CSV toolchain bump ([pm-csv-github-2b408bfa2d7f-349](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-github-2b408bfa2d7f-349.toon))
+
 ## 2026.12.16 - 2026-12-16
 
 ### Closed
