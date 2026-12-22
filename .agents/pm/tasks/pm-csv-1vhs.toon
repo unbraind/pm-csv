@@ -1,0 +1,47 @@
+id: pm-csv-1vhs
+title: Reuse the shared entry guard instead of the copied one that jscpd 5.4.4 counts
+description: ""
+type: Task
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-csv#367"
+created_at: "2026-12-22T10:04:49.495Z"
+updated_at: "2026-12-22T11:31:18.282Z"
+author: pi-glm
+comments[2]{created_at,author,text}:
+  "2026-12-22T10:04:58.354Z",pi-glm,"jscpd 5.4.4 (part of the dependency-group bump) now counts clones of exactly five lines, and the release gate fails on scripts/docstring-gate.ts:147-151 versus scripts/main-invocation.ts:47-51: the docstring gate carried a byte-identical copy of the shared isMainInvocation guard that main-invocation.ts exists to centralize. Fix: import the shared guard and delete the copy, no threshold or ignore changes. The guard's behavior tests in test/docstring-gate.test.ts now import the shared module directly."
+  "2026-12-22T11:31:06.946Z",pi-glm,"Fix applied: scripts/docstring-gate.ts imports isMainInvocation from scripts/main-invocation.ts and the 43-line copied guard (docstring + body) is deleted; test/docstring-gate.test.ts imports the shared guard. Revert proof: with HEAD's scripts/docstring-gate.ts restored, npm run duplicates (jscpd 5.4.4) reports 1 clone, scripts/docstring-gate.ts 147-151 vs scripts/main-invocation.ts 47-51 (5 lines, 50 tokens); with the fix it reports 0 clones over 27 files / 7600 lines / 58760 tokens. Focused tests: docstring-gate.test.ts 10/10 pass; release-runtime-version, verify-release-changelog-date, verify-release-publish-attestation (every test importer of main-invocation.ts) 15/15 pass. typecheck clean, lint clean with --max-warnings=0, docstring gate 27 files / 172 declarations documented. The full release:check suite is left to the PR's CI (host rule: no full local suites)."
+files[2]{path,scope}:
+  scripts/docstring-gate.ts,project
+  test/docstring-gate.test.ts,project
+tests[4]:
+  - command: "env HOME=$(mktemp -d) GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check"
+    scope: project
+    timeout_seconds: 1500
+    provenance:
+      author: pi-glm
+      created_at: "2026-12-22T10:05:05.982Z"
+      source_kind: local_mutation
+      source_ref: dependabot/npm_and_yarn/dependencies-7f5dbbd0a7
+  - command: node --test --test-concurrency=2 test/docstring-gate.test.ts
+    scope: project
+    provenance:
+      author: pi-glm
+      created_at: "2026-12-22T11:30:55.710Z"
+      source_kind: local_mutation
+      source_ref: dependabot/npm_and_yarn/dependencies-7f5dbbd0a7
+  - command: node --test --test-concurrency=2 test/release-runtime-version.test.ts test/verify-release-changelog-date.test.ts test/verify-release-publish-attestation.test.ts
+    scope: project
+    provenance:
+      author: pi-glm
+      created_at: "2026-12-22T11:30:57.650Z"
+      source_kind: local_mutation
+      source_ref: dependabot/npm_and_yarn/dependencies-7f5dbbd0a7
+  - command: npm run duplicates
+    scope: project
+    provenance:
+      author: pi-glm
+      created_at: "2026-12-22T11:30:59.678Z"
+      source_kind: local_mutation
+      source_ref: dependabot/npm_and_yarn/dependencies-7f5dbbd0a7
+body: ""
