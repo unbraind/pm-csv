@@ -2,11 +2,13 @@ id: pm-csv-1vhs
 title: Reuse the shared entry guard instead of the copied one that jscpd 5.4.4 counts
 description: ""
 type: Task
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-csv#367"
 created_at: "2026-12-22T10:04:49.495Z"
-updated_at: "2026-12-22T11:31:18.282Z"
+updated_at: "2026-12-22T11:49:21.511Z"
+closed_at: "2026-12-22T11:49:21.445Z"
+completed_at: "2026-12-22T11:49:21.445Z"
 author: pi-glm
 comments[2]{created_at,author,text}:
   "2026-12-22T10:04:58.354Z",pi-glm,"jscpd 5.4.4 (part of the dependency-group bump) now counts clones of exactly five lines, and the release gate fails on scripts/docstring-gate.ts:147-151 versus scripts/main-invocation.ts:47-51: the docstring gate carried a byte-identical copy of the shared isMainInvocation guard that main-invocation.ts exists to centralize. Fix: import the shared guard and delete the copy, no threshold or ignore changes. The guard's behavior tests in test/docstring-gate.test.ts now import the shared module directly."
@@ -44,4 +46,5 @@ tests[4]:
       created_at: "2026-12-22T11:30:59.678Z"
       source_kind: local_mutation
       source_ref: dependabot/npm_and_yarn/dependencies-7f5dbbd0a7
+close_reason: The docstring gate uses scripts/main-invocation.ts; 10 of 10 gate tests and typecheck pass with typescript 7.1 and jscpd 5.4.4.
 body: ""
