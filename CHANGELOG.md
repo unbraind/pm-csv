@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Reuse the shared entry guard instead of the copied one that jscpd 5.4.4 counts ([pm-csv-1vhs](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/tasks/pm-csv-1vhs.toon))
+
 ## 2026.12.22 - 2026-12-22
 
 ### Dependencies
