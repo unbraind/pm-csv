@@ -62,10 +62,14 @@ jobs:
 
       - name: Full npm release gate
         if: matrix.package-manager == 'npm'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm run release:check
 
       - name: Full Bun release gate
         if: matrix.package-manager == 'bun'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: bun run release:check
 
       - name: Verify Bun can install the package graph

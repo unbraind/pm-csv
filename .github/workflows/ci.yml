@@ -101,16 +101,22 @@ jobs:
       # existing README/docs, shipped changelog and public commit contracts.
       - name: Check documentation and tracker changes
         if: steps.changes.outputs.code != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run changelog:check
           node --test test/packaging.test.ts test/shipped-changelog.test.ts test/identity-audit.test.ts
 
       - name: Engines floor tests
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 22
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm test
 
       - name: Quick npm release gate
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm run release:check
 
       # accept:packed in the gate already exercises Bun project/global installs
