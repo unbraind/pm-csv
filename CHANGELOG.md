@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.24 - 2026-12-24
 
 ### Fixed
 
 - Authenticate CI release lookups and continue merged releases from their tag ([pm-csv-ci-token-continuation](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-ci-token-continuation.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates ([#372](https://github.com/unbraind/pm-csv/pull/372))
 
 ## 2026.12.23 - 2026-12-23
 
