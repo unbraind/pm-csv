@@ -2575,13 +2575,14 @@ function upsertUpdate(
   if (addTags.length > 0) args.push("--add-tags", addTags.join(","));
   const ends = p.status === "closed" || p.status === "canceled";
   const before = ends ? itemStatus(pmRoot, id) : undefined;
+  if (ends && before === undefined) throw new Error(`the status of item ${id} could not be read; nothing was written for this row.`);
   const closes = p.status === "closed" && before !== "closed";
   if (closes) {
     // `update` cannot set a closed status, so `pm close` follows below.
     if (before === "canceled") args.push("--status", "open");
-  } else if (p.status && p.status !== before) {
+  } else if (p.status && p.status !== "closed") {
     args.push("--status", p.status);
-    if (ends) args.push("--close-reason", importCloseReason(p.status, source));
+    if (ends && before !== p.status) args.push("--close-reason", importCloseReason(p.status, source));
   }
 
   const r = spawnSync("pm", args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
@@ -2609,16 +2610,17 @@ function upsertUpdate(
   // and the explicit caveat that the terminal transition may already have taken
   // effect too — the close, like the update, is a single non-atomic subprocess.
   if (closes) {
+    const reopened = before === "canceled" ? " It was canceled before and may be open now." : "";
     const cr = spawnSync("pm", [...csvCloseArgs(pmRoot, id, importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
     if (cr.status === null) {
       throw new CommandError(
-        `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the close may already have been applied too — verify the item by id before retrying.`,
+        `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the close may already have been applied too — verify the item by id before retrying.${reopened}`,
       );
     }
     if (cr.status !== 0) {
       const closeErr = cr.stderr?.trim() || "pm close failed";
       throw new Error(
-        `pm close failed for item ${id} (${closeErr}); the update was applied and the close may already have been applied — verify the item by id before retrying.`,
+        `pm close failed for item ${id} (${closeErr}); the update was applied and the close may already have been applied — verify the item by id before retrying.${reopened}`,
       );
     }
   }
