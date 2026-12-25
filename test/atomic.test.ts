@@ -3,14 +3,14 @@ import "./support/isolated-environment.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { mkdtempSync, writeFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { removeTreeResiliently } from "./support/remove-tree.ts";
 
-import { commitWorkspaceTransaction } from "@unbrained/pm-cli/sdk";
+import { commitWorkspaceTransaction, PmClient } from "@unbrained/pm-cli/sdk";
 import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 
 import extension, { atomicTransactionId, compensateCreate } from "../index.ts";
@@ -1476,6 +1476,28 @@ test("F-B: a terminal close that exits non-zero after a successful update also r
     assert.ok(msg.includes(id), "the error names the item id");
     assert.match(msg, /update was applied/i, "the already-applied update is stated");
     assert.match(msg, /close may already have been applied/i, "the close's uncertainty is stated");
+  } finally {
+    restorePm();
+    removeTreeResiliently(root);
+  }
+});
+
+test("a closed row for a canceled item writes nothing without its status and says when it reopened the item", async () => {
+  const root = freshTracker(), file = join(root, "canceled.csv");
+  const client = new PmClient({ pmRoot: root });
+  const id = seedKeyedItem(root, "was-canceled");
+  await client.update(id, { status: "canceled" });
+  writeFileSync(file, "title,status,key\nChanged,closed,was-canceled\n");
+  const restorePm = installFakePm();
+  const state = async () => (await client.listAllComplete()).items.map(item => [item.title === "Changed", item.status]);
+  try {
+    writeFileSync(join(root, "fake-get-fail"), "");
+    assert.match((await runImport(root, file, { key: "key" })).error!.message, /could not be read; nothing was written for this row/);
+    assert.deepEqual(await state(), [[false, "canceled"]]);
+    rmSync(join(root, "fake-get-fail"));
+    writeFileSync(join(root, "fake-close-fail"), "");
+    assert.match((await runImport(root, file, { key: "key" })).error!.message, /was canceled before and may be open now/);
+    assert.deepEqual(await state(), [[true, "open"]]);
   } finally {
     restorePm();
     removeTreeResiliently(root);

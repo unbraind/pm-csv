@@ -4,8 +4,13 @@
 
 ### Fixed
 
+- Repeated keyed imports fail on finished items and store canceled rows as closed ([pm-csv-0rvm](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-0rvm.toon))
 - A failed atomic import leaves rows that were imported as closed in place ([pm-csv-rollback-closed-rows](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-rollback-closed-rows.toon))
 - Interrupted atomic imports are not found or cannot resume with pm CLI 2026.12.24 and newer ([pm-csv-journal-reader](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-journal-reader.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#377](https://github.com/unbraind/pm-csv/pull/377))
 
 ## 2026.12.25 - 2026-12-25
 
