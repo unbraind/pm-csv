@@ -8,9 +8,9 @@ import {
   PmCliError, readHistoryEntries, readLocatedItem, resolveItemTypeRegistry, getActiveExtensionRegistrations, collectRegisteredItemFieldNames,
   resolveRuntimeStatusRegistry, verifyHistoryEntries,
   appendHistoryEntry, createHistoryEntry, emptyImportedDocument, removeFileIfExists, nowIso,
-  PmClient, runActiveOnWriteHooks, runWorkspaceTransactionGc,
+  PmClient, readWorkspaceTransaction, runActiveOnWriteHooks, runWorkspaceTransactionGc,
 } from "@unbrained/pm-cli/sdk";
-import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionStep, ItemDocument, PmSettings, LockLease } from "@unbrained/pm-cli/sdk";
+import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionJournal, WorkspaceTransactionStep, ItemDocument, PmSettings, LockLease } from "@unbrained/pm-cli/sdk";
 import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 import { assertCanonicalMutationIds, buildMutationIntent, mutationMessageBase, matchesMutationScope } from "./mutation-intent.ts";
 import { readTable } from "./table-schema.ts";
@@ -80,12 +80,15 @@ export class JoinRefusal extends PmCliError {
     this.remedy = remedy;
   }
 }
+/** The stable code of a lower-level error, for diagnostics beside the documented refusal family. */
+function sourceErrorCode(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "unexpected_error";
+}
 /** Preserve the documented refusal family while retaining lower-level categories and remedies. */
 function joinRefusal(error: unknown, code: JoinRefusalCode, remedy: string): JoinRefusal {
   if (error instanceof JoinRefusal) return error;
-  const sourceCode = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "unexpected_error";
   const sourceRemedy = typeof error === "object" && error !== null && "remedy" in error && typeof error.remedy === "string" ? error.remedy : remedy;
-  const refusal = new JoinRefusal(code, sourceRemedy, sourceCode);
+  const refusal = new JoinRefusal(code, sourceRemedy, sourceErrorCode(error));
   refusal.cause = error;
   return refusal;
 }
@@ -108,28 +111,48 @@ interface JoinJournal {
   restarted: boolean;
 }
 
+/** The text of a damaged journal that still names a step of this plan, in any journal format. An unreadable or removed file names none. @internal */
+export function damagedPlanJournal(file: string, plan: JoinPlan): string | undefined {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch { return undefined; }
+  return plan.ids.some(id => text.includes(JSON.stringify(id))) ? text : undefined;
+}
+
 /** Discover only cryptographically plan-bound journals, including historical subset keys. */
 export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: number[]): Promise<JoinJournal | undefined> {
   const inventory = await runWorkspaceTransactionGc(pmRoot, { dryRun: true, retentionDays: Infinity });
   const matches: JoinJournal[] = [];
+  const unreadable: { file: string; text: string; cause: unknown }[] = [];
   for (const entry of inventory.entries) {
     if (!basename(entry.file).startsWith("csv-join-")) continue;
-    let value: unknown;
-    try { value = JSON.parse(readFileSync(resolve(pmRoot, entry.file), "utf8")); }
-    catch { continue; } // Foreign/unreadable records never authorize a new ownership claim.
-    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "schemaVersion") || !("schemaVersion" in value) || value.schemaVersion !== 1
-        || !Object.hasOwn(value, "transactionId") || !("transactionId" in value) || typeof value.transactionId !== "string"
-        || !Object.hasOwn(value, "stepIds") || !("stepIds" in value) || !Array.isArray(value.stepIds) || !value.stepIds.length) continue;
-    const ids: unknown[] = value.stepIds;
+    // Only the SDK knows the file format: since pm CLI 2026.12.24 it appends each step to the file.
+    const transactionId = basename(entry.file, ".json");
+    let value: WorkspaceTransactionJournal | undefined;
+    try { value = await readWorkspaceTransaction(pmRoot, transactionId); }
+    catch (cause) {
+      const text = damagedPlanJournal(resolve(pmRoot, entry.file), plan);
+      if (text !== undefined) unreadable.push({ file: entry.file, text, cause });
+      continue;
+    }
+    // Foreign records never authorize a new ownership claim.
+    if (value?.schemaVersion !== 1) continue;
+    const ids = value.stepIds;
     const indices = order.filter(i => ids.includes(plan.ids[i]));
     if (indices.length !== ids.length || indices.some((i, index) => plan.ids[i] !== ids[index])) continue;
     const legacy = `csv-join-${hash([plan.digest, indices])}`;
-    if (basename(entry.file) !== `${value.transactionId}.json` || ![legacy, joinTransactionId(plan, indices)].includes(value.transactionId)) continue;
-    const restarted = Object.hasOwn(value, "attempt") && "attempt" in value && typeof value.attempt === "number" && value.attempt > 1;
-    matches.push({ transactionId: value.transactionId, indices, status: entry.status, restarted });
+    if (![legacy, joinTransactionId(plan, indices)].includes(transactionId)) continue;
+    matches.push({ transactionId, indices, status: value.status, restarted: value.attempt > 1 });
   }
   const recovering = matches.find(journal => journal.status === "compensating");
   if (recovering) return recovering;
+  // A copy of a journal that is readable under its own name hides nothing.
+  const damaged = unreadable.find(({ text }) => !matches.some(({ transactionId }) => text.includes(JSON.stringify(transactionId))));
+  if (damaged) {
+    const refusal = new JoinRefusal("csv_join_reconcile", `The journal ${damaged.file} names steps of this plan but cannot be read, so its cleanup may be pending. Keep the file, compare its attempt with the current items and restore or retire it before applying the plan.`, sourceErrorCode(damaged.cause));
+    refusal.cause = damaged.cause;
+    throw refusal;
+  }
   if (matches.length > 1) throw new JoinRefusal("csv_join_reconcile", "Multiple historical journals belong to this plan. Reconcile their recorded attempts before previewing fresh identities; no replacement journal was created.");
   return matches[0];
 }

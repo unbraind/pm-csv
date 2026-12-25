@@ -1,0 +1,28 @@
+id: pm-csv-rollback-closed-rows
+title: A failed atomic import leaves rows that were imported as closed in place
+description: "When an atomic import with admission fails, its rollback closes the created items. pm refuses to close an item that is already terminal, so rows with a closed source status were not rolled back."
+type: Issue
+status: closed
+priority: 0
+tags[2]: import,recovery
+created_at: "2026-12-25T15:28:23.605Z"
+updated_at: "2026-12-25T15:32:58.948Z"
+deadline: "2026-12-26T00:00:00.000Z"
+closed_at: "2026-12-25T15:32:58.918Z"
+completed_at: "2026-12-25T15:32:58.918Z"
+author: claude-orchestrator
+estimated_minutes: 45
+acceptance_criteria: "After a failed import a row imported as closed has the rollback reason, no marker tags, and the transaction is compensated."
+severity: critical
+repro_steps: "Import two rows atomically with admission, the first with status closed, and let the second row fail."
+resolution: For a terminal item the rollback records only the reason and removes the marker tags.
+expected_result: The first item records the rollback.
+actual_result: "The item has the rollback reason and no marker tags, and the transaction is compensated."
+component: import
+files[2]{path,scope}:
+  index.ts,project
+  test/admission.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/admission.test.ts,project,900,claude-orchestrator,"2026-12-25T15:28:31.206Z",local_mutation,fix/find-interrupted-imports-again
+close_reason: "Fixed the rollback of failed atomic imports, which skipped rows imported as closed and left the transaction unfinished."
+body: "The rollback sent status and close reason for every created item. For a row imported as closed pm refused the update with 'already terminal'. Until pm CLI 2026.12.23 it had removed the marker tags before that, and since 2026.12.24 it stores nothing. In both cases the transaction stayed unfinished and the item kept the reason 'Imported', so it looked like a normal import. The rollback now records only the reason when the item is terminal, which pm allows without --force."

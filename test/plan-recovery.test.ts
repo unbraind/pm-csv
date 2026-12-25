@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { commitWorkspaceTransaction, create, get, getHistoryPath, locateItem, runWorkspaceTransactionGc, WorkspaceTransactionInterruptedError } from "@unbrained/pm-cli/sdk";
-import { applyJoins, previewJoins, JoinRefusal, joinTransactionId, resolveJoinJournal } from "../join-plans.ts";
+import { abandonWorkspaceTransaction, commitWorkspaceTransaction, create, get, getHistoryPath, locateItem, readWorkspaceTransaction, runWorkspaceTransactionGc, WorkspaceTransactionInterruptedError } from "@unbrained/pm-cli/sdk";
+import { applyJoins, previewJoins, JoinRefusal, joinTransactionId, damagedPlanJournal, resolveJoinJournal } from "../join-plans.ts";
 import type { JoinInput, JoinPlan } from "../join-plans.ts";
 import { buildMutationIntent } from "../mutation-intent.ts";
 import { applyEditSession, exportEditSession, EditRefusal } from "../roundtrip.ts";
@@ -118,6 +118,40 @@ test("historical subset journals keep their original key and steps when all rema
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
+test("a damaged journal of this plan refuses instead of starting a second transaction", async () => {
+  const f = fixture();
+  try {
+    for (const modern of [false, true]) {
+      const plan = (await previewJoins(f.root, input())).plan!;
+      await create(buildMutationIntent({ id: plan.ids[0], title: "Prior foreign" }), { pmRoot: f.root });
+      const transactionId = await legacyPending(f.root, plan, modern);
+      const path = join(f.root, "transactions/sdk", `${transactionId}.json`), recorded = readFileSync(path, "utf8");
+      const journal = { ...(await readWorkspaceTransaction(f.root, transactionId))!, startedStepIds: null };
+      // The last one lost all steps but one.
+      for (const damaged of [JSON.stringify(journal), `${recorded}{`, `{"stepIds":["${plan.ids[1]}"`]) {
+        writeFileSync(path, damaged);
+        await assert.rejects(readWorkspaceTransaction(f.root, transactionId));
+        const before = bytes(f.root);
+        await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), error => {
+          assert.ok(error instanceof JoinRefusal);
+          assert.equal(error.code, "csv_join_reconcile");
+          assert.match(error.remedy, new RegExp(`${transactionId}\\.json names steps of this plan`));
+          assert.equal(error.sourceCode, "transaction_journal_invalid");
+          return true;
+        });
+        assert.equal(bytes(f.root), before);
+      }
+      writeFileSync(path, recorded);
+      // A readable pending cleanup is recovered first, even beside a damaged journal.
+      const beside = join(f.root, "transactions/sdk/csv-join-beside.json");
+      writeFileSync(beside, `["${plan.ids[1]}"`);
+      await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), refused);
+      rmSync(beside);
+      assert.equal((await journals(f.root)).find(e => e.file.endsWith(`${transactionId}.json`))?.status, "compensated");
+    }
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
 test("pending compensation wins over a historical committed fork and foreign journal records are ignored", async () => {
   const f = fixture();
   try {
@@ -135,8 +169,9 @@ test("pending compensation wins over a historical committed fork and foreign jou
     }
     await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), refused);
     assert.equal(await locateItem(f.root, plan.ids[0]), null);
+    rmSync(join(f.root, "transactions/sdk/csv-join-other.json"));
     const before = bytes(f.root);
-    await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), e => e instanceof JoinRefusal && e.code === "csv_join_reconcile");
+    await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), e => e instanceof JoinRefusal && /^csv_join_reconcile: Multiple historical journals/.test(e.message));
     assert.equal(bytes(f.root), before);
     assert.equal((await resolveJoinJournal(f.root, { ...plan, digest: "0".repeat(64) }, [0, 1, 2, 3])), undefined);
   } finally { rmSync(f.base, { recursive: true, force: true }); }
@@ -151,14 +186,27 @@ test("journal discovery ignores malformed and unrelated records without inventin
       { schemaVersion: 1, transactionId: 7 }, { schemaVersion: 1, transactionId: "foreign" },
       { schemaVersion: 1, transactionId: "foreign", stepIds: null }, { schemaVersion: 1, transactionId: "foreign", stepIds: [] },
       { schemaVersion: 1, transactionId: "foreign", stepIds: ["unknown"] },
-      { schemaVersion: 1, transactionId: "foreign", stepIds: [plan.ids[0], plan.ids[0]] },
-      { schemaVersion: 1, transactionId: "foreign", stepIds: [plan.ids[1], plan.ids[0]] },
-      { schemaVersion: 1, transactionId: "foreign", stepIds: plan.ids },
     ];
     for (const [i, value] of values.entries()) writeFileSync(join(directory, `csv-join-foreign-${i}.json`), JSON.stringify(value));
     writeFileSync(join(directory, "other-provider.json"), "{}");
+    assert.equal(damagedPlanJournal(join(directory, "removed-after-inventory.json"), plan), undefined);
+    // Readable journals that name steps of this plan are still foreign under another transaction id.
+    for (const [i, ids] of [[plan.ids[1], plan.ids[0]], plan.ids].entries()) await commitWorkspaceTransaction({ pmRoot: f.root, transactionId: `csv-join-readable-${i}`, author: "recovery-test",
+      steps: ids.map(id => ({ id, inspect: async () => ({ state: "applied" as const, result: id }), apply: async () => id, compensate: async () => {} })) });
+    // An abandoned transaction has another journal schema and no pending cleanup.
+    const abandoned = { pmRoot: f.root, transactionId: "csv-join-abandoned", author: "recovery-test" };
+    const steps = [{ id: plan.ids[0], inspect: async () => ({ state: "pending" as const }), apply: async () => plan.ids[0], compensate: async () => {} }];
+    await assert.rejects(commitWorkspaceTransaction({ ...abandoned, steps, onTransition: () => { throw new WorkspaceTransactionInterruptedError(); } }));
+    await abandonWorkspaceTransaction({ ...abandoned, reason: "Retired by the owner", resolveSteps: () => steps });
+    assert.equal((await readWorkspaceTransaction(f.root, "csv-join-abandoned"))?.schemaVersion, 2);
     assert.equal(await resolveJoinJournal(f.root, plan, [0, 1, 2, 3]), undefined);
     assert.equal((await applyJoins(f.root, plan, { author: "recovery-test" })).applied, 4);
+    // The SDK refuses a renamed copy, but the original is readable and committed.
+    const committed = join(directory, `${joinTransactionId(plan, [0, 1, 2, 3])}.json`);
+    writeFileSync(join(directory, "csv-join-backup.json"), readFileSync(committed));
+    await assert.rejects(readWorkspaceTransaction(f.root, "csv-join-backup"));
+    assert.equal((await resolveJoinJournal(f.root, plan, [0, 1, 2, 3]))?.status, "committed");
+    await applyJoins(f.root, plan, { author: "recovery-test" });
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 

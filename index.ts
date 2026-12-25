@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, createReadStream, mkdirSync } from "node:f
 import { basename, resolve } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, resolveRuntimeFieldRegistry, runWorkspaceTransactionGc, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus } from "@unbrained/pm-cli/sdk";
+import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
 import { captureSettings, inSettingsTransaction, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { SettingsSnapshot } from "./settings-snapshot.ts";
 
@@ -1654,26 +1654,16 @@ function atomicStepId(rowIndex: number, existingId: string | undefined, revision
  * Recover the original plan's update targets and create roles from SDK journal
  * step identities. Mutable CSV key tags cannot retarget an interrupted update
  * or turn a previously planned create into an update. Incompatible identities
- * refuse replay before any mutation. Check the journal's schema and transaction
- * identity before trusting its bindings; the SDK validates the remaining journal.
- * The public read-only inventory supplies the path, including after SDK layout
- * changes. Infinite retention and dry-run prevent recovery receipts being pruned.
+ * refuse replay before any mutation. The SDK reads and validates the journal,
+ * because its file format changed in pm CLI 2026.12.24: each step is appended.
  */
 export async function loadAtomicBindings(pmRoot: string, transactionId: string): Promise<{ bindings: Map<number, string | undefined>; status?: string | null; revisions?: Map<number, string>; creations?: Map<number, string> }> {
   const bindings = new Map<number, string | undefined>();
-  const inventory = await runWorkspaceTransactionGc(pmRoot, { dryRun: true, retentionDays: Infinity });
-  const entry = inventory.entries.find(candidate => basename(candidate.file) === `${transactionId}.json`);
-  if (!entry) return { bindings };
-  let journal: unknown;
-  try { journal = JSON.parse(readFileSync(resolve(pmRoot, entry.file), "utf8")); }
+  let journal: WorkspaceTransactionJournal | undefined;
+  try { journal = await readWorkspaceTransaction(pmRoot, transactionId); }
   catch { throw new CommandError("The recorded atomic journal cannot be read. Preserve its audit and reconcile the original attempt before retrying or previewing this import.", EXIT_CODE.USAGE); }
-  if (journal === null || typeof journal !== "object" || Array.isArray(journal)
-      || !Object.hasOwn(journal, "stepIds") || !("stepIds" in journal) || !Array.isArray(journal.stepIds)
-      || !journal.stepIds.every((id: unknown) => typeof id === "string")) {
-    throw new CommandError(`Workspace transaction ${transactionId} journal does not match the supplied plan: incompatible CSV step identity.`);
-  }
-  if (!Object.hasOwn(journal, "schemaVersion") || !("schemaVersion" in journal) || journal.schemaVersion !== 1
-      || !Object.hasOwn(journal, "transactionId") || !("transactionId" in journal) || journal.transactionId !== transactionId) {
+  if (!journal) return { bindings };
+  if (journal.schemaVersion !== 1) {
     throw new CommandError(`Workspace transaction ${transactionId} journal does not match the supplied plan: incompatible CSV journal identity. Refusing before transaction coordination.`);
   }
   const revisions = new Map<number, string>();
@@ -1686,7 +1676,7 @@ export async function loadAtomicBindings(pmRoot: string, transactionId: string):
     if (match[4] !== undefined) revisions.set(Number(match[3]), match[4]);
     if (match[1] !== undefined) creations.set(Number(match[3]), match[1]);
   }
-  return { bindings, status: entry.status, ...(revisions.size ? { revisions } : {}), ...(creations.size ? { creations } : {}) };
+  return { bindings, status: journal.status, ...(revisions.size ? { revisions } : {}), ...(creations.size ? { creations } : {}) };
 }
 
 /**
@@ -2183,7 +2173,9 @@ async function importCSVAtomicInternal(
           await opts.onAdmissionBoundary?.("before_compensate", id);
           await verifySettings(pmRoot);
           const current = await readUpdateDocument(pmRoot, id);
-          const status = resolveRuntimeStatusRegistry(snapshot.settings.schema).close_status;
+          const registry = resolveRuntimeStatusRegistry(snapshot.settings.schema);
+          // pm refuses to close a terminal item again, so a row imported as closed only records the reason.
+          const status = isTerminalStatus(current.metadata.status, registry) ? undefined : registry.close_status;
           const options = { ...buildMutationIntent({ parent: current.metadata.parent, assignee: current.metadata.assignee,
             sprint: current.metadata.sprint, release: current.metadata.release, blockedBy: current.metadata.blocked_by,
             status, closeReason: "Atomic CSV import rolled back", author, message: `${rowTag}:compensate` }, "patch"), removeTags: [rowTag, ownershipTag] };

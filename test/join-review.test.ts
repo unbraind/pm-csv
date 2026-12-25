@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { acquireLockLease, get, getHistoryPath, locateItem, readHistoryEntries, readSettings, update, writeSettings } from "@unbrained/pm-cli/sdk";
+import { acquireLockLease, get, getHistoryPath, locateItem, readHistoryEntries, readSettings, readWorkspaceTransaction, update, writeSettings } from "@unbrained/pm-cli/sdk";
 import { applyJoins, previewJoins } from "../join-plans.ts";
 import type { JoinInput } from "../join-plans.ts";
 import { registerLeaseObserver } from "./support/lease-observer.ts";
@@ -73,7 +73,7 @@ test("dependency cleanup attempts every native lease for every subset of release
         await probe.release();
       }
       assert.equal(await locateItem(root, plan.ids[3]), null);
-      assert.notEqual(journalStatus(root), "committed");
+      assert.notEqual(await journalStatus(root), "committed");
     } finally { stop(); rmSync(root, { recursive: true, force: true }); }
   }
 });
@@ -97,10 +97,10 @@ async function fixture(kind: "parent" | "blocked_by", ttl?: number) {
 }
 
 /** Journal status is evidence of whether a failure reached compensation before committing. */
-function journalStatus(root: string): string {
+async function journalStatus(root: string): Promise<string> {
   const folder = join(root, "transactions/sdk"), files = readdirSync(folder).filter(name => name.endsWith(".json"));
   assert.equal(files.length, 1);
-  return (JSON.parse(readFileSync(join(folder, files[0]), "utf8")) as { status: string }).status;
+  return (await readWorkspaceTransaction(root, files[0].slice(0, -".json".length)))!.status;
 }
 
 for (const kind of ["parent", "blocked_by"] as const) {
@@ -117,7 +117,7 @@ for (const kind of ["parent", "blocked_by"] as const) {
       assert.equal((await get(plan.ids[0], {}, { pmRoot: root })).item.title, "Foreign dependency");
       assert.equal(await locateItem(root, plan.ids[1]), null);
       assert.equal((await readHistoryEntries(getHistoryPath(root, plan.ids[1]), plan.ids[1])).length, 0);
-      assert.notEqual(journalStatus(root), "committed");
+      assert.notEqual(await journalStatus(root), "committed");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -160,7 +160,7 @@ test("precommit dependency conflict compensates the child and preserves the fore
     assert.equal((await get(plan.ids[0], {}, { pmRoot: root })).item.title, "Foreign dependency");
     assert.equal(await locateItem(root, plan.ids[1]), null);
     assert.deepEqual((await readHistoryEntries(getHistoryPath(root, plan.ids[1]), plan.ids[1])).map(entry => entry.op), ["create", "delete"]);
-    assert.notEqual(journalStatus(root), "committed");
+    assert.notEqual(await journalStatus(root), "committed");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -174,7 +174,7 @@ test("missing precommit target triggers compensation before committing the journ
     } }), /csv_join_target_changed/);
     assert.equal(await locateItem(root, plan.ids[0]), null);
     assert.deepEqual((await readHistoryEntries(getHistoryPath(root, plan.ids[0]), plan.ids[0])).map(entry => entry.op), ["create", "delete"]);
-    assert.equal(journalStatus(root), "compensated");
+    assert.equal(await journalStatus(root), "compensated");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -189,7 +189,7 @@ test("dependency removed after the initial check is refused inside its held leas
     } }), /csv_join_target_changed/);
     assert.equal(await locateItem(root, plan.ids[1]), null);
     assert.equal((await readHistoryEntries(getHistoryPath(root, plan.ids[1]), plan.ids[1])).length, 0);
-    assert.equal(journalStatus(root), "compensated");
+    assert.equal(await journalStatus(root), "compensated");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

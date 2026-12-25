@@ -8,7 +8,7 @@ import test from "node:test";
 import { decode, encode } from "@toon-format/toon";
 import {
   commitWorkspaceTransaction, createExtensionCommandSdk, create, getHistoryPath, locateItem,
-  mutateItem, PmClient, readHistoryEntries, readSettings, runWorkspaceTransactionGc, update,
+  mutateItem, PmClient, readHistoryEntries, readSettings, readWorkspaceTransaction, runWorkspaceTransactionGc, update,
   WorkspaceTransactionInterruptedError,
 } from "@unbrained/pm-cli/sdk";
 import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionJsonValue, WorkspaceTransactionTransition } from "@unbrained/pm-cli/sdk";
@@ -99,8 +99,7 @@ test("prior values are durable before update; compensation replay appends no sec
     await assert.rejects(importBatch(f.root, f.file, options => ({ ...options, steps: options.steps.map((step, index) => index ? step : {
       ...step,
       async apply() {
-        const journal = JSON.parse(readFileSync(join(f.root, "transactions", "sdk", `${atomicTransactionId(f.file)}.json`), "utf8")) as { compensationData: Record<string, WorkspaceTransactionJsonValue> };
-        saved = journal.compensationData[step.id];
+        saved = (await readWorkspaceTransaction(f.root, atomicTransactionId(f.file)))!.compensationData[step.id];
         assert.ok(saved && typeof saved === "object" && !Array.isArray(saved));
         assert.deepEqual(JSON.parse(String(saved.prior)), f.before);
         const applied = await step.apply();
@@ -184,8 +183,7 @@ test("concurrent subprocess writer between update and compensation is preserved 
     assert.equal((await readUpdateDocument(f.root, f.id)).body, "Another agent's write");
     await assert.rejects(importBatch(f.root, f.file), /concurrent writer; refusing compensation/);
     assert.equal((await readUpdateDocument(f.root, f.id)).body, "Another agent's write");
-    const journal = JSON.parse(readFileSync(join(f.root, "transactions", "sdk", `${atomicTransactionId(f.file)}.json`), "utf8")) as { status: string };
-    assert.equal(journal.status, "compensating");
+    assert.equal((await readWorkspaceTransaction(f.root, atomicTransactionId(f.file)))?.status, "compensating");
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
@@ -225,9 +223,7 @@ test("malformed SDK journal step identities refuse before any tracker mutation",
     const inventory = await runWorkspaceTransactionGc(f.root, { dryRun: true, retentionDays: Infinity });
     assert.equal(inventory.entries.length, 1);
     const file = join(f.root, inventory.entries[0].file);
-    const original: unknown = JSON.parse(readFileSync(file, "utf8"));
-    assert.ok(original !== null && typeof original === "object" && !Array.isArray(original));
-    assert.ok("stepIds" in original && Array.isArray(original.stepIds));
+    const original = { ...(await readWorkspaceTransaction(f.root, atomicTransactionId(f.file)))! };
     const invalid: unknown[] = [null, false, 42, "journal", [], {},
       { ...original, stepIds: null }, { ...original, stepIds: "not-an-array" },
       { ...original, stepIds: [42] }, { ...original, stepIds: [null] },
@@ -236,7 +232,7 @@ test("malformed SDK journal step identities refuse before any tracker mutation",
       writeFileSync(file, JSON.stringify(value));
       const before = fixtureBytes(f.root);
       for (const built of [false, true]) {
-        await assert.rejects(importBatch(f.root, f.file, options => options, built), /incompatible CSV step identity\./,
+        await assert.rejects(importBatch(f.root, f.file, options => options, built), /recorded atomic journal cannot be read\./,
           `journal value ${JSON.stringify(value)}`);
       }
       assert.deepEqual(fixtureBytes(f.root), before, "refusal must leave every fixture byte unchanged");
@@ -246,8 +242,13 @@ test("malformed SDK journal step identities refuse before any tracker mutation",
     const missingTransaction = { ...original };
     Reflect.deleteProperty(missingSchema, "schemaVersion");
     Reflect.deleteProperty(missingTransaction, "transactionId");
-    for (const value of [missingSchema, { ...original, schemaVersion: 99 },
-      missingTransaction, { ...original, transactionId: "csv-import-other" }]) {
+    const unreadable = /recorded atomic journal cannot be read\./u;
+    const cases: [unknown, RegExp][] = [[missingSchema, unreadable], [{ ...original, schemaVersion: 99 }, unreadable],
+      [missingTransaction, unreadable], [{ ...original, transactionId: "csv-import-other" }, unreadable],
+      // The SDK accepts these two; only the import knows that they do not belong to its plan.
+      [{ ...original, stepIds: ["another-step"] }, /incompatible CSV step identity\./u],
+      [{ ...original, schemaVersion: 2, status: "abandoned", abandonment: { reason: "Retired", author: "peer" } }, /journal does not match the supplied plan: incompatible CSV journal identity\./u]];
+    for (const [value, expected] of cases) {
       writeFileSync(file, JSON.stringify(value));
       const before = fixtureBytes(f.root);
       for (const built of [false, true]) {
@@ -259,7 +260,7 @@ test("malformed SDK journal step identities refuse before any tracker mutation",
           assert.equal(coordinated, false, "invalid journal identity must refuse before coordinator entry");
           assert.ok(error instanceof Error);
           assert.equal(error.name, CommandError.name);
-          assert.match(error.message, /journal does not match the supplied plan: incompatible CSV journal identity\./u);
+          assert.match(error.message, expected);
           assert.doesNotMatch(error.message, /compensation/u);
           return true;
         });
@@ -511,7 +512,6 @@ test("a concurrent writer removing CSV tags cannot retarget compensation on rest
     })), /concurrent writer; refusing compensation/);
     await assert.rejects(importBatch(f.root, f.file), /concurrent writer; refusing compensation/);
     assert.deepEqual((await readUpdateDocument(f.root, f.id)).metadata.tags, ["independent-only"]);
-    const journal = JSON.parse(readFileSync(join(f.root, "transactions", "sdk", `${atomicTransactionId(f.file)}.json`), "utf8")) as { status: string };
-    assert.equal(journal.status, "compensating");
+    assert.equal((await readWorkspaceTransaction(f.root, atomicTransactionId(f.file)))?.status, "compensating");
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
