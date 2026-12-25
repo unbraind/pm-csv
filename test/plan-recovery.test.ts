@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { commitWorkspaceTransaction, create, get, getHistoryPath, locateItem, runWorkspaceTransactionGc, WorkspaceTransactionInterruptedError } from "@unbrained/pm-cli/sdk";
+import { commitWorkspaceTransaction, create, get, getHistoryPath, locateItem, readWorkspaceTransaction, runWorkspaceTransactionGc, WorkspaceTransactionInterruptedError } from "@unbrained/pm-cli/sdk";
 import { applyJoins, previewJoins, JoinRefusal, joinTransactionId, resolveJoinJournal } from "../join-plans.ts";
 import type { JoinInput, JoinPlan } from "../join-plans.ts";
 import { buildMutationIntent } from "../mutation-intent.ts";
@@ -114,6 +114,34 @@ test("historical subset journals keep their original key and steps when all rema
       assert.equal((await journals(f.root)).length, count);
       assert.equal((await journals(f.root)).find(e => e.file.endsWith(`${transactionId}.json`))?.status, "compensated");
       for (const i of [0, 2, 3]) assert.match((await get(plan.ids[i], {}, { pmRoot: f.root })).item.title!, /foreign/i);
+    }
+  } finally { rmSync(f.base, { recursive: true, force: true }); }
+});
+
+test("a damaged journal of this plan refuses instead of starting a second transaction", async () => {
+  const f = fixture();
+  try {
+    for (const modern of [false, true]) {
+      const plan = (await previewJoins(f.root, input())).plan!;
+      await create(buildMutationIntent({ id: plan.ids[0], title: "Prior foreign" }), { pmRoot: f.root });
+      const transactionId = await legacyPending(f.root, plan, modern);
+      const path = join(f.root, "transactions/sdk", `${transactionId}.json`), recorded = readFileSync(path, "utf8");
+      const journal = { ...(await readWorkspaceTransaction(f.root, transactionId))!, startedStepIds: null };
+      for (const damaged of [JSON.stringify(journal), `${recorded}{`]) {
+        writeFileSync(path, damaged);
+        await assert.rejects(readWorkspaceTransaction(f.root, transactionId));
+        const before = bytes(f.root);
+        await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), error => {
+          assert.ok(error instanceof JoinRefusal);
+          assert.equal(error.code, "csv_join_reconcile");
+          assert.equal(error.sourceCode, "transaction_journal_invalid");
+          return true;
+        });
+        assert.equal(bytes(f.root), before);
+      }
+      writeFileSync(path, recorded);
+      await assert.rejects(applyJoins(f.root, plan, { author: "recovery-test" }), refused);
+      assert.equal((await journals(f.root)).find(e => e.file.endsWith(`${transactionId}.json`))?.status, "compensated");
     }
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });

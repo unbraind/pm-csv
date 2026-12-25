@@ -10,7 +10,7 @@ import {
   appendHistoryEntry, createHistoryEntry, emptyImportedDocument, removeFileIfExists, nowIso,
   PmClient, readWorkspaceTransaction, runActiveOnWriteHooks, runWorkspaceTransactionGc,
 } from "@unbrained/pm-cli/sdk";
-import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionStep, ItemDocument, PmSettings, LockLease } from "@unbrained/pm-cli/sdk";
+import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionJournal, WorkspaceTransactionStep, ItemDocument, PmSettings, LockLease } from "@unbrained/pm-cli/sdk";
 import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 import { assertCanonicalMutationIds, buildMutationIntent, mutationMessageBase, matchesMutationScope } from "./mutation-intent.ts";
 import { readTable } from "./table-schema.ts";
@@ -116,14 +116,21 @@ export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: 
     if (!basename(entry.file).startsWith("csv-join-")) continue;
     // Only the SDK knows the file format: since pm CLI 2026.12.24 it appends each step to the file.
     const transactionId = basename(entry.file, ".json");
-    // Foreign and unreadable records never authorize a new ownership claim.
-    const value = await readWorkspaceTransaction(pmRoot, transactionId).catch(() => undefined);
+    /** The file name proves that a journal belongs to these steps of this plan. */
+    const owned = (indices: number[]): boolean => [`csv-join-${hash([plan.digest, indices])}`, joinTransactionId(plan, indices)].includes(transactionId);
+    let value: WorkspaceTransactionJournal | undefined;
+    try { value = await readWorkspaceTransaction(pmRoot, transactionId); }
+    catch (error) {
+      // A damaged journal of this plan may hide pending cleanup. Its text still names the steps, in any file format.
+      const text = readFileSync(resolve(pmRoot, entry.file), "utf8");
+      if (!owned(order.filter(i => text.includes(JSON.stringify(plan.ids[i]))))) continue;
+      throw joinRefusal(error, "csv_join_reconcile", "A recorded journal of this plan cannot be read. Preserve its audit and reconcile the original attempt before applying the plan; no replacement journal was created.");
+    }
+    // Foreign records never authorize a new ownership claim.
     if (value?.schemaVersion !== 1 || !value.stepIds.length) continue;
     const ids = value.stepIds;
     const indices = order.filter(i => ids.includes(plan.ids[i]));
-    if (indices.length !== ids.length || indices.some((i, index) => plan.ids[i] !== ids[index])) continue;
-    const legacy = `csv-join-${hash([plan.digest, indices])}`;
-    if (![legacy, joinTransactionId(plan, indices)].includes(transactionId)) continue;
+    if (indices.length !== ids.length || indices.some((i, index) => plan.ids[i] !== ids[index]) || !owned(indices)) continue;
     matches.push({ transactionId, indices, status: value.status, restarted: value.attempt > 1 });
   }
   const recovering = matches.find(journal => journal.status === "compensating");
