@@ -108,33 +108,45 @@ interface JoinJournal {
   restarted: boolean;
 }
 
+/** Whether the text of a damaged journal still names a step of this plan, in any journal format. An unreadable or removed file names none. @internal */
+export function namesPlanStep(file: string, plan: JoinPlan): boolean {
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch { return false; }
+  return plan.ids.some(id => text.includes(JSON.stringify(id)));
+}
+
 /** Discover only cryptographically plan-bound journals, including historical subset keys. */
 export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: number[]): Promise<JoinJournal | undefined> {
   const inventory = await runWorkspaceTransactionGc(pmRoot, { dryRun: true, retentionDays: Infinity });
   const matches: JoinJournal[] = [];
+  let damaged: { file: string; cause: unknown } | undefined;
   for (const entry of inventory.entries) {
     if (!basename(entry.file).startsWith("csv-join-")) continue;
     // Only the SDK knows the file format: since pm CLI 2026.12.24 it appends each step to the file.
     const transactionId = basename(entry.file, ".json");
-    /** The file name proves that a journal belongs to these steps of this plan. */
-    const owned = (indices: number[]): boolean => [`csv-join-${hash([plan.digest, indices])}`, joinTransactionId(plan, indices)].includes(transactionId);
     let value: WorkspaceTransactionJournal | undefined;
     try { value = await readWorkspaceTransaction(pmRoot, transactionId); }
-    catch (error) {
-      // A damaged journal of this plan may hide pending cleanup. Its text still names the steps, in any file format.
-      const text = readFileSync(resolve(pmRoot, entry.file), "utf8");
-      if (!owned(order.filter(i => text.includes(JSON.stringify(plan.ids[i]))))) continue;
-      throw joinRefusal(error, "csv_join_reconcile", "A recorded journal of this plan cannot be read. Preserve its audit and reconcile the original attempt before applying the plan; no replacement journal was created.");
+    catch (cause) {
+      if (namesPlanStep(resolve(pmRoot, entry.file), plan)) damaged ??= { file: entry.file, cause };
+      continue;
     }
     // Foreign records never authorize a new ownership claim.
-    if (value?.schemaVersion !== 1 || !value.stepIds.length) continue;
+    if (value?.schemaVersion !== 1) continue;
     const ids = value.stepIds;
     const indices = order.filter(i => ids.includes(plan.ids[i]));
-    if (indices.length !== ids.length || indices.some((i, index) => plan.ids[i] !== ids[index]) || !owned(indices)) continue;
+    if (indices.length !== ids.length || indices.some((i, index) => plan.ids[i] !== ids[index])) continue;
+    const legacy = `csv-join-${hash([plan.digest, indices])}`;
+    if (![legacy, joinTransactionId(plan, indices)].includes(transactionId)) continue;
     matches.push({ transactionId, indices, status: value.status, restarted: value.attempt > 1 });
   }
   const recovering = matches.find(journal => journal.status === "compensating");
   if (recovering) return recovering;
+  if (damaged) {
+    const refusal = new JoinRefusal("csv_join_reconcile", `The journal ${damaged.file} names steps of this plan but cannot be read, so its cleanup may be pending. Keep the file, compare its attempt with the current items and restore or retire it before applying the plan.`);
+    refusal.cause = damaged.cause;
+    throw refusal;
+  }
   if (matches.length > 1) throw new JoinRefusal("csv_join_reconcile", "Multiple historical journals belong to this plan. Reconcile their recorded attempts before previewing fresh identities; no replacement journal was created.");
   return matches[0];
 }

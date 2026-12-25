@@ -6,7 +6,7 @@ status: closed
 priority: 0
 tags[3]: import,recovery,sdk
 created_at: "2026-12-25T15:00:08.208Z"
-updated_at: "2026-12-25T15:38:59.735Z"
+updated_at: "2026-12-25T16:04:37.491Z"
 deadline: "2026-12-26T00:00:00.000Z"
 closed_at: "2026-12-25T15:32:57.162Z"
 completed_at: "2026-12-25T15:32:57.162Z"
@@ -19,8 +19,9 @@ resolution: Both places read the journal through readWorkspaceTransaction. The d
 expected_result: An interrupted import resumes its recorded attempt.
 actual_result: "The recovery, join and atomic update tests pass with pm CLI 2026.12.25; 23 of them failed before."
 component: import
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-25T15:38:59.735Z",claude-orchestrator,"Review finding: a damaged journal that belongs to the same plan was ignored, so a second transaction could start while cleanup was pending. It now refuses with csv_join_reconcile. Ownership comes from the file name and the step ids in the text, so it does not depend on the file format."
+  "2026-12-25T16:04:37.491Z",claude-orchestrator,"This replaces the rule in the previous comment. An unreadable join journal whose text names any step of the plan makes the plan refuse, and the message names the file. The file name is no proof, because a damaged journal may have lost steps. A readable pending cleanup is still recovered first."
 files[6]{path,scope}:
   index.ts,project
   join-plans.ts,project
