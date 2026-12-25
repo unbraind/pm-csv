@@ -2536,11 +2536,15 @@ function upsertCreate(
 }
 
 /**
- * Update an existing item in place. Non-terminal statuses go through
- * `pm update --status`; a terminal closed/canceled status is applied afterwards
- * through `pm close --reason` with the factual import provenance
- * ({@link importCloseReason}) — never an invented outcome — because
- * governance.require_close_reason forbids reason-free terminal transitions.
+ * Update an existing item in place. Every status except closed goes through
+ * `pm update --status`. Closed is applied afterwards through `pm close --reason`,
+ * because governance.require_close_reason forbids closing without a reason. Both
+ * terminal statuses carry the factual import provenance ({@link importCloseReason}),
+ * never an invented outcome.
+ *
+ * pm refuses to close an item that already ended. An item that already has the
+ * imported terminal status keeps it with its reason, and a canceled item is
+ * reopened by the update before it is closed.
  *
  * GUARANTEE (and its limits): `pm update` and the terminal `pm close` are each
  * a single non-atomic subprocess, so either may have already taken effect when
@@ -2569,8 +2573,16 @@ function upsertUpdate(
   if (source) addTags.push(`${SOURCE_TAG_PREFIX}${encodeKeyTagValue(source)}`);
   if (extraTags && extraTags.length > 0) addTags.push(...extraTags);
   if (addTags.length > 0) args.push("--add-tags", addTags.join(","));
-  // `update` cannot set a closed status; only set non-closed statuses here.
-  if (p.status && p.status !== "closed" && p.status !== "canceled") args.push("--status", p.status);
+  const ends = p.status === "closed" || p.status === "canceled";
+  const before = ends ? itemStatus(pmRoot, id) : undefined;
+  const closes = p.status === "closed" && before !== "closed";
+  if (closes) {
+    // `update` cannot set a closed status, so `pm close` follows below.
+    if (before === "canceled") args.push("--status", "open");
+  } else if (p.status && p.status !== before) {
+    args.push("--status", p.status);
+    if (ends) args.push("--close-reason", importCloseReason(p.status, source));
+  }
 
   const r = spawnSync("pm", args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
   // `pm update` is a WRITE: a null status (receipt overrun or a signal kill)
@@ -2592,21 +2604,21 @@ function upsertUpdate(
     );
   }
 
-  // Apply terminal statuses through the dedicated close command. The preceding
+  // Apply the closed status through the dedicated close command. The preceding
   // update has already been applied, so a failure here is reported with the id
   // and the explicit caveat that the terminal transition may already have taken
   // effect too — the close, like the update, is a single non-atomic subprocess.
-  if (p.status === "closed" || p.status === "canceled") {
-    const cr = spawnSync("pm", [...csvCloseArgs(pmRoot, id, importCloseReason(p.status, source), `Persist the imported CSV update with source status ${p.status}.`, `CSV fields updated; applying the source status ${p.status}.`), ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+  if (closes) {
+    const cr = spawnSync("pm", [...csvCloseArgs(pmRoot, id, importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
     if (cr.status === null) {
       throw new CommandError(
-        `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the terminal ${p.status} close may already have been applied too — verify the item by id before retrying.`,
+        `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the close may already have been applied too — verify the item by id before retrying.`,
       );
     }
     if (cr.status !== 0) {
       const closeErr = cr.stderr?.trim() || "pm close failed";
       throw new Error(
-        `pm close failed for item ${id} (${closeErr}); the update was applied and the terminal ${p.status} close may already have been applied — verify the item by id before retrying.`,
+        `pm close failed for item ${id} (${closeErr}); the update was applied and the close may already have been applied — verify the item by id before retrying.`,
       );
     }
   }

@@ -1,15 +1,27 @@
 id: pm-csv-0rvm
-title: Make repeated terminal keyed CSV imports idempotent
+title: Repeated keyed imports fail on finished items and store canceled rows as closed
 description: "Dependency certification exposed a separate package behavior: reimporting a CSV row keyed to an already closed item applies its update and then calls pm close again, which the host refuses as already terminal. The current closure-field fix validates create and open-to-terminal transitions but does not change this repeated-import path. Reproduce with a real tracker: import a closed row with a stable key, then import changed row content with the same key and closed status. Preserve verified lifecycle state and report the applied update honestly."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: csv,follow-up,terminal
 created_at: "2026-10-11T06:23:15.913Z"
-updated_at: "2026-10-11T06:25:48.746Z"
+updated_at: "2026-12-25T21:02:11.855Z"
+closed_at: "2026-12-25T21:02:11.774Z"
+completed_at: "2026-12-25T21:02:11.774Z"
 author: codex-agent
 acceptance_criteria: Normal and atomic repeated terminal keyed imports preserve item identity and do not fail only because the item is already terminal; real-tracker regression fails when only the changed behavior is reverted; validate the declared minimum and current host without weakening lifecycle checks
-files[2]{path,scope}:
+severity: high
+repro_steps: "Import title,status,key with a closed row twice using --key key. Then import an open row and import it again as canceled."
+resolution: "The update reads the current status first. It closes only items that are not closed, reopens a canceled item before closing it, and sets canceled in the same write as the other fields."
+expected_result: The second import updates the item and stores the status of the row.
+actual_result: "Six status changes pass with and without --atomic against pm 2026.12.25 and fail without the fix. The transitions behave the same in pm 2026.11.5, the oldest supported version."
+component: import
+files[3]{path,scope}:
   index.ts,project
   test/atomic.test.ts,project
+  test/repeated-status.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/repeated-status.test.ts,project,600,claude-orchestrator,"2026-12-25T21:02:08.612Z",local_mutation,fix/repeated-closed-import
+close_reason: "Fixed repeated keyed imports of finished items. A closed or canceled row no longer fails if its item has already ended, and with --atomic it no longer fails the whole import. Canceled rows are stored as canceled instead of closed."
 body: ""
