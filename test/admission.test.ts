@@ -341,6 +341,10 @@ test("admitted keyed creates, filtered dry runs and native compensation retain s
     }), /Atomic CSV import failed/);
     const first = (await listAllComplete({}, { pmRoot: root })).items.find(item => item.title === "First")!;
     assert.equal(first.status, "closed");
+    assert.equal(first.close_reason, "Atomic CSV import rolled back");
+    // Without this check the test also passes when the rollback removes the tags and then fails.
+    const journals = (await runWorkspaceTransactionGc(root, { dryRun: true, retentionDays: Infinity })).entries.map(entry => entry.status);
+    assert.deepEqual(journals.sort(), ["committed", "compensated"]);
     assert.ok(!first.tags?.some(tag => tag.startsWith("csv-tx")));
     await assert.rejects(importCSV(root, file, { ...options, keyField: undefined, source: undefined }), refused("csv_admission_target_changed"));
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -509,9 +513,11 @@ test("foreign creation bindings in retained journals refuse without touching nat
       commitTransaction: (opts: Omit<Parameters<typeof commitWorkspaceTransaction>[0], "pmRoot">) => commitWorkspaceTransaction({ ...opts, pmRoot: root }) };
     await importCSV(root, file, options);
     const entry = (await runWorkspaceTransactionGc(root, { dryRun: true, retentionDays: Infinity })).entries.find(entry => basename(entry.file).startsWith("csv-import-"))!;
-    const journalFile = join(root, entry.file), journal = JSON.parse(readFileSync(journalFile, "utf8")) as { stepIds: string[] };
-    journal.stepIds = journal.stepIds.map(step => step.replace(/create-.+-row-0/, "create-foreign-row-0"));
-    writeFileSync(journalFile, JSON.stringify(journal));
+    // Rename the step everywhere, because the SDK refuses a journal whose lists disagree.
+    const journalFile = join(root, entry.file), journal = readFileSync(journalFile, "utf8");
+    const foreign = journal.replaceAll(/create-[^"]+-row-0/gu, "create-foreign-row-0");
+    assert.notEqual(foreign, journal);
+    writeFileSync(journalFile, foreign);
     const before = snapshot(root);
     await assert.rejects(importCSV(root, file, options), refused("csv_admission_target_changed"));
     assert.equal(snapshot(root), before);

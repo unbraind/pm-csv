@@ -8,7 +8,7 @@ import {
   PmCliError, readHistoryEntries, readLocatedItem, resolveItemTypeRegistry, getActiveExtensionRegistrations, collectRegisteredItemFieldNames,
   resolveRuntimeStatusRegistry, verifyHistoryEntries,
   appendHistoryEntry, createHistoryEntry, emptyImportedDocument, removeFileIfExists, nowIso,
-  PmClient, runActiveOnWriteHooks, runWorkspaceTransactionGc,
+  PmClient, readWorkspaceTransaction, runActiveOnWriteHooks, runWorkspaceTransactionGc,
 } from "@unbrained/pm-cli/sdk";
 import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionStep, ItemDocument, PmSettings, LockLease } from "@unbrained/pm-cli/sdk";
 import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
@@ -114,19 +114,17 @@ export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: 
   const matches: JoinJournal[] = [];
   for (const entry of inventory.entries) {
     if (!basename(entry.file).startsWith("csv-join-")) continue;
-    let value: unknown;
-    try { value = JSON.parse(readFileSync(resolve(pmRoot, entry.file), "utf8")); }
-    catch { continue; } // Foreign/unreadable records never authorize a new ownership claim.
-    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "schemaVersion") || !("schemaVersion" in value) || value.schemaVersion !== 1
-        || !Object.hasOwn(value, "transactionId") || !("transactionId" in value) || typeof value.transactionId !== "string"
-        || !Object.hasOwn(value, "stepIds") || !("stepIds" in value) || !Array.isArray(value.stepIds) || !value.stepIds.length) continue;
-    const ids: unknown[] = value.stepIds;
+    // Only the SDK knows the file format: since pm CLI 2026.12.24 it appends each step to the file.
+    const transactionId = basename(entry.file, ".json");
+    // Foreign and unreadable records never authorize a new ownership claim.
+    const value = await readWorkspaceTransaction(pmRoot, transactionId).catch(() => undefined);
+    if (value?.schemaVersion !== 1 || !value.stepIds.length) continue;
+    const ids = value.stepIds;
     const indices = order.filter(i => ids.includes(plan.ids[i]));
     if (indices.length !== ids.length || indices.some((i, index) => plan.ids[i] !== ids[index])) continue;
     const legacy = `csv-join-${hash([plan.digest, indices])}`;
-    if (basename(entry.file) !== `${value.transactionId}.json` || ![legacy, joinTransactionId(plan, indices)].includes(value.transactionId)) continue;
-    const restarted = Object.hasOwn(value, "attempt") && "attempt" in value && typeof value.attempt === "number" && value.attempt > 1;
-    matches.push({ transactionId: value.transactionId, indices, status: entry.status, restarted });
+    if (![legacy, joinTransactionId(plan, indices)].includes(transactionId)) continue;
+    matches.push({ transactionId, indices, status: value.status, restarted: value.attempt > 1 });
   }
   const recovering = matches.find(journal => journal.status === "compensating");
   if (recovering) return recovering;

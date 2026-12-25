@@ -1,0 +1,32 @@
+id: pm-csv-journal-reader
+title: Interrupted atomic imports are not found or cannot resume with pm CLI 2026.12.24 and newer
+description: "pm-csv parsed the SDK transaction journal as one JSON document. Since pm CLI 2026.12.24 the SDK appends each step to that file, so an interrupted import cannot be read."
+type: Issue
+status: closed
+priority: 0
+tags[3]: import,recovery,sdk
+created_at: "2026-12-25T15:00:08.208Z"
+updated_at: "2026-12-25T15:32:57.189Z"
+deadline: "2026-12-26T00:00:00.000Z"
+closed_at: "2026-12-25T15:32:57.162Z"
+completed_at: "2026-12-25T15:32:57.162Z"
+author: claude-orchestrator
+estimated_minutes: 90
+acceptance_criteria: "Both places read journals through readWorkspaceTransaction, and the recovery tests pass with pm CLI 2026.12.25."
+severity: critical
+repro_steps: "Interrupt an atomic CSV import after the first applied row with pm CLI 2026.12.24, then run the same import again."
+resolution: Both places read the journal through readWorkspaceTransaction. The development pin moves to 2026.12.25.
+expected_result: An interrupted import resumes its recorded attempt.
+actual_result: "The recovery, join and atomic update tests pass with pm CLI 2026.12.25; 23 of them failed before."
+component: import
+files[6]{path,scope}:
+  index.ts,project
+  join-plans.ts,project
+  package.json,project
+  test/admission.test.ts,project
+  test/atomic-update.test.ts,project
+  test/join-review.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/atomic-update.test.ts test/join-review.test.ts test/plan-recovery.test.ts,project,900,claude-orchestrator,"2026-12-25T15:28:29.526Z",local_mutation,fix/find-interrupted-imports-again
+close_reason: "Fixed interrupted atomic imports that could not resume, and interrupted csv join runs that were not found, with pm CLI 2026.12.24 and newer."
+body: "Two places read the journal with JSON.parse. loadAtomicBindings refused to resume an interrupted CSV import with 'The recorded atomic journal cannot be read'. resolveJoinJournal treated the unreadable journal as a foreign one and ignored it, so csv join apply did not find its own interrupted attempt. 23 of 57 recovery tests fail with pm CLI 2026.12.25. Same cause as unbraind/pm-github#448."
