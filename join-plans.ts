@@ -80,12 +80,15 @@ export class JoinRefusal extends PmCliError {
     this.remedy = remedy;
   }
 }
+/** The stable code of a lower-level error, for diagnostics beside the documented refusal family. */
+function sourceErrorCode(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "unexpected_error";
+}
 /** Preserve the documented refusal family while retaining lower-level categories and remedies. */
 function joinRefusal(error: unknown, code: JoinRefusalCode, remedy: string): JoinRefusal {
   if (error instanceof JoinRefusal) return error;
-  const sourceCode = typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "unexpected_error";
   const sourceRemedy = typeof error === "object" && error !== null && "remedy" in error && typeof error.remedy === "string" ? error.remedy : remedy;
-  const refusal = new JoinRefusal(code, sourceRemedy, sourceCode);
+  const refusal = new JoinRefusal(code, sourceRemedy, sourceErrorCode(error));
   refusal.cause = error;
   return refusal;
 }
@@ -108,19 +111,19 @@ interface JoinJournal {
   restarted: boolean;
 }
 
-/** Whether the text of a damaged journal still names a step of this plan, in any journal format. An unreadable or removed file names none. @internal */
-export function namesPlanStep(file: string, plan: JoinPlan): boolean {
+/** The text of a damaged journal that still names a step of this plan, in any journal format. An unreadable or removed file names none. @internal */
+export function damagedPlanJournal(file: string, plan: JoinPlan): string | undefined {
   let text: string;
   try { text = readFileSync(file, "utf8"); }
-  catch { return false; }
-  return plan.ids.some(id => text.includes(JSON.stringify(id)));
+  catch { return undefined; }
+  return plan.ids.some(id => text.includes(JSON.stringify(id))) ? text : undefined;
 }
 
 /** Discover only cryptographically plan-bound journals, including historical subset keys. */
 export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: number[]): Promise<JoinJournal | undefined> {
   const inventory = await runWorkspaceTransactionGc(pmRoot, { dryRun: true, retentionDays: Infinity });
   const matches: JoinJournal[] = [];
-  let damaged: { file: string; cause: unknown } | undefined;
+  const unreadable: { file: string; text: string; cause: unknown }[] = [];
   for (const entry of inventory.entries) {
     if (!basename(entry.file).startsWith("csv-join-")) continue;
     // Only the SDK knows the file format: since pm CLI 2026.12.24 it appends each step to the file.
@@ -128,7 +131,8 @@ export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: 
     let value: WorkspaceTransactionJournal | undefined;
     try { value = await readWorkspaceTransaction(pmRoot, transactionId); }
     catch (cause) {
-      if (namesPlanStep(resolve(pmRoot, entry.file), plan)) damaged ??= { file: entry.file, cause };
+      const text = damagedPlanJournal(resolve(pmRoot, entry.file), plan);
+      if (text !== undefined) unreadable.push({ file: entry.file, text, cause });
       continue;
     }
     // Foreign records never authorize a new ownership claim.
@@ -142,8 +146,10 @@ export async function resolveJoinJournal(pmRoot: string, plan: JoinPlan, order: 
   }
   const recovering = matches.find(journal => journal.status === "compensating");
   if (recovering) return recovering;
+  // A copy of a journal that is readable under its own name hides nothing.
+  const damaged = unreadable.find(({ text }) => !matches.some(({ transactionId }) => text.includes(JSON.stringify(transactionId))));
   if (damaged) {
-    const refusal = new JoinRefusal("csv_join_reconcile", `The journal ${damaged.file} names steps of this plan but cannot be read, so its cleanup may be pending. Keep the file, compare its attempt with the current items and restore or retire it before applying the plan.`);
+    const refusal = new JoinRefusal("csv_join_reconcile", `The journal ${damaged.file} names steps of this plan but cannot be read, so its cleanup may be pending. Keep the file, compare its attempt with the current items and restore or retire it before applying the plan.`, sourceErrorCode(damaged.cause));
     refusal.cause = damaged.cause;
     throw refusal;
   }

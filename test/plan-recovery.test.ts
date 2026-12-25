@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { abandonWorkspaceTransaction, commitWorkspaceTransaction, create, get, getHistoryPath, locateItem, readWorkspaceTransaction, runWorkspaceTransactionGc, WorkspaceTransactionInterruptedError } from "@unbrained/pm-cli/sdk";
-import { applyJoins, previewJoins, JoinRefusal, joinTransactionId, namesPlanStep, resolveJoinJournal } from "../join-plans.ts";
+import { applyJoins, previewJoins, JoinRefusal, joinTransactionId, damagedPlanJournal, resolveJoinJournal } from "../join-plans.ts";
 import type { JoinInput, JoinPlan } from "../join-plans.ts";
 import { buildMutationIntent } from "../mutation-intent.ts";
 import { applyEditSession, exportEditSession, EditRefusal } from "../roundtrip.ts";
@@ -136,7 +136,7 @@ test("a damaged journal of this plan refuses instead of starting a second transa
           assert.ok(error instanceof JoinRefusal);
           assert.equal(error.code, "csv_join_reconcile");
           assert.match(error.remedy, new RegExp(`${transactionId}\\.json names steps of this plan`));
-          assert.equal((error.cause as { code?: string }).code, "transaction_journal_invalid");
+          assert.equal(error.sourceCode, "transaction_journal_invalid");
           return true;
         });
         assert.equal(bytes(f.root), before);
@@ -189,7 +189,7 @@ test("journal discovery ignores malformed and unrelated records without inventin
     ];
     for (const [i, value] of values.entries()) writeFileSync(join(directory, `csv-join-foreign-${i}.json`), JSON.stringify(value));
     writeFileSync(join(directory, "other-provider.json"), "{}");
-    assert.equal(namesPlanStep(join(directory, "removed-after-inventory.json"), plan), false);
+    assert.equal(damagedPlanJournal(join(directory, "removed-after-inventory.json"), plan), undefined);
     // Readable journals that name steps of this plan are still foreign under another transaction id.
     for (const [i, ids] of [[plan.ids[1], plan.ids[0]], plan.ids].entries()) await commitWorkspaceTransaction({ pmRoot: f.root, transactionId: `csv-join-readable-${i}`, author: "recovery-test",
       steps: ids.map(id => ({ id, inspect: async () => ({ state: "applied" as const, result: id }), apply: async () => id, compensate: async () => {} })) });
@@ -201,6 +201,12 @@ test("journal discovery ignores malformed and unrelated records without inventin
     assert.equal((await readWorkspaceTransaction(f.root, "csv-join-abandoned"))?.schemaVersion, 2);
     assert.equal(await resolveJoinJournal(f.root, plan, [0, 1, 2, 3]), undefined);
     assert.equal((await applyJoins(f.root, plan, { author: "recovery-test" })).applied, 4);
+    // The SDK refuses a renamed copy, but the original is readable and committed.
+    const committed = join(directory, `${joinTransactionId(plan, [0, 1, 2, 3])}.json`);
+    writeFileSync(join(directory, "csv-join-backup.json"), readFileSync(committed));
+    await assert.rejects(readWorkspaceTransaction(f.root, "csv-join-backup"));
+    assert.equal((await resolveJoinJournal(f.root, plan, [0, 1, 2, 3]))?.status, "committed");
+    await applyJoins(f.root, plan, { author: "recovery-test" });
   } finally { rmSync(f.base, { recursive: true, force: true }); }
 });
 
