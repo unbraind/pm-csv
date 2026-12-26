@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Dependabot branches merge on their own only while they are version bumps ([pm-csv-auto-merge-guard](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-auto-merge-guard.toon))
+
 ## 2026.12.26 - 2026-12-26
 
 ### Fixed

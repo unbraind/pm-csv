@@ -1,0 +1,21 @@
+id: pm-csv-auto-merge-guard
+title: Dependabot branches merge on their own only while they are version bumps
+description: "The auto-merge workflow ran again after every push to a Dependabot branch and requested the merge again, even if somebody else had pushed code. Such a change landed without a review."
+type: Issue
+status: closed
+priority: 2
+tags[3]: ci,dependabot,review
+created_at: "2026-12-26T18:56:24.490Z"
+updated_at: "2026-12-26T18:56:28.828Z"
+closed_at: "2026-12-26T18:56:28.800Z"
+completed_at: "2026-12-26T18:56:28.800Z"
+author: claude-orchestrator
+acceptance_criteria: "A branch that changes anything besides manifests, lock files, workflows, changelog and tracker is not merged automatically, and an earlier request is withdrawn; Version bumps still merge on their own"
+resolution: A new first step compares the files of the branch with the files a version bump may change
+expected_result: "Foreign code waits for a review, version bumps merge as before"
+actual_result: "The step was run read-only against real pull requests of the fleet: three with foreign code would wait, four pure ones pass; its tests live with ops/tidy-fleet-workflows.ts in the companion"
+files[2]{path,scope}:
+  .github/workflows/ci-deep.yml,project
+  .github/workflows/dependabot-auto-merge.yml,project
+close_reason: Only version bumps merge without a review
+body: ""
