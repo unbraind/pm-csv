@@ -24,14 +24,22 @@ jobs:
       - id: scope
         run: |
           other="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$HEAD_SHA" --jq '
-            if (.files | length) >= 300 then "300" else [.files[].filename
-            | select(test("^(.*/)?(package(-lock)?\\.json|npm-shrinkwrap\\.json|bun\\.lockb?|Cargo\\.(toml|lock)|Dockerfile[^/]*|(docker-)?compose[^/]*\\.ya?ml)$|^CHANGELOG\\.md$|^selfhost\\.bundle$|^\\.agents/pm/|^\\.github/(workflows|actions)/") | not)]
-            | length | tostring end')" || other=unknown
+            def changed: (.patch // "+?") | split("\n") | map(select(test("^[-+]")));
+            def only(line): changed | all(test("^[-+]\\s*(" + line + ")?\\s*$"));
+            def bump: .filename as $f | if .previous_filename then false
+              elif $f | test("^(.*/)?(package-lock\\.json|npm-shrinkwrap\\.json|bun\\.lockb?|Cargo\\.lock)$|^CHANGELOG\\.md$|^selfhost\\.bundle$|^\\.agents/pm/.*\\.(toon|jsonl)$|^\\.agents/pm/merge-receipts/[^/]+\\.json$") then true
+              elif $f | test("(^|/)package\\.json$") then only("\"[^\"]+\": \"([~^<>=]*[0-9][^\" ]*|github:[^\" ]+#[0-9a-f]{40})\",?")
+              elif $f | test("(^|/)Cargo\\.toml$") then only("[A-Za-z0-9_-]+ = (\"[^\"]*\"|\\{ ?version = .*\\})")
+              elif $f | test("^\\.github/(workflows|actions)/") then only("(- )?uses: \\S+@\\S+( #.*)?")
+              elif $f | test("(^|/)Dockerfile[^/]*$") then only("FROM .*")
+              elif $f | test("(^|/)(docker-)?compose[^/]*\\.ya?ml$") then only("image: .*")
+              else false end;
+            if (.files | length) >= 300 then "300" else [.files[] | select(bump | not) | .filename] | length | tostring end')" || other=unknown
           if [ "$other" = 0 ]; then echo "bump=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          echo "::notice::Files outside a version bump: $other. This pull request waits for a review."
           if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest == null')" != true ]; then
             gh pr merge --disable-auto "$PR_URL"
           fi
+          echo "::notice::Files that are more than a version bump: $other. No automatic merge is requested; please review."
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -47,7 +55,8 @@ jobs:
           steps.metadata.outputs.dependency-group == 'pm-toolchain' ||
           steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
           steps.metadata.outputs.update-type == 'version-update:semver-patch')
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
