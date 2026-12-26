@@ -3157,7 +3157,7 @@ async function prepareCsvExport(
 
 export default {
   name: "pm-csv",
-  version: "2026.12.25",
+  version: "2026.12.26",
 
   activate(api: ExtensionApi) {
     registerTableSchemaCommands(api);
