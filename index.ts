@@ -91,6 +91,7 @@ interface PmItem {
   sprint?: string;
   release?: string;
   blocked_by?: string;
+  description?: string;
   /** Derived on export from the csv-source: provenance tag (not a stored field). */
   csv_source?: string;
 }
@@ -112,7 +113,11 @@ const IMPORT_COLUMNS = [
   "sprint",
   "release",
   "blocked_by",
+  "description",
 ] as const;
+
+/** The order of columns in a file without a header row. It is fixed, because such files have nothing else to go by. */
+const POSITIONAL_COLUMNS = IMPORT_COLUMNS.filter((column) => column !== "description");
 
 // Columns written on export (fixed order)
 const EXPORT_COLUMNS: Array<keyof PmItem> = [
@@ -132,6 +137,7 @@ const EXPORT_COLUMNS: Array<keyof PmItem> = [
   "csv_source",
   "created_at",
   "updated_at",
+  "description",
 ];
 
 /** Recognized status values for the `csv validate` report. */
@@ -946,7 +952,8 @@ const AUTO_MAP_ALIASES: Record<string, readonly string[]> = {
   priority: ["rank", "prio", "importance"],
   tags: ["labels", "label", "tag"],
   deadline: ["due", "due_date", "due-date", "target_date", "target-date"],
-  body: ["description", "details", "notes"],
+  body: ["details", "notes"],
+  description: ["desc"],
   parent: ["parent_id", "parent-id", "epic", "epic_id", "epic-id"],
   assignee: ["owner", "assigned_to", "assigned-to", "assigned"],
   sprint: ["iteration", "sprint_name", "sprint-name"],
@@ -1096,7 +1103,7 @@ function readCSVFile(
   if (skipHeaders) {
     // No header row in the file: map columns positionally to the canonical
     // import order. Every row (including the first) is a data row.
-    return { headers: [...IMPORT_COLUMNS], dataRows: rows };
+    return { headers: [...POSITIONAL_COLUMNS], dataRows: rows };
   }
 
   const headers = rows[0].map((h) => h.trim().toLowerCase());
@@ -1127,7 +1134,7 @@ interface CsvImportOptions {
   source?: string;
   /** Row-level filter: only rows matching every set criterion are imported. */
   filter?: ImportRowFilter;
-  /** The CSV file has no header row; map columns positionally to IMPORT_COLUMNS. */
+  /** The CSV file has no header row; map columns positionally to POSITIONAL_COLUMNS. */
   skipHeaders?: boolean;
   /** Stream the file row-by-row instead of loading it fully into memory. */
   stream?: boolean;
@@ -1217,6 +1224,7 @@ interface ParsedRow {
   sprint?: string;
   release?: string;
   blocked_by?: string;
+  description?: string;
 }
 
 /**
@@ -1253,6 +1261,7 @@ function rowFields(
       release: get("release") || undefined,
       // Accept both blocked_by and a friendlier blocked-by header.
       blocked_by: get("blocked_by") || get("blocked-by") || undefined,
+      description: get("description") ? row[col("description")] : undefined,
     },
   };
 }
@@ -2247,7 +2256,7 @@ function importSettingsChanged(): CommandError {
 /**
  * Streaming import: reads the file via a readable stream so large CSV files
  * are never fully loaded into memory. The header row (or positional
- * {@link IMPORT_COLUMNS} when `--skip-headers` is set) is resolved from the
+ * {@link POSITIONAL_COLUMNS} when `--skip-headers` is set) is resolved from the
  * first row, then every subsequent row is processed and upserted immediately.
  */
 async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImportOptions): Promise<ImportResult> {
@@ -2259,7 +2268,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
 
   if (headerResolved) {
     // --skip-headers: no header row in the file; use positional column order.
-    const resolvedHeaders = resolveImportHeaders([...IMPORT_COLUMNS], opts);
+    const resolvedHeaders = resolveImportHeaders([...POSITIONAL_COLUMNS], opts);
     headers = resolvedHeaders.headers;
     result.fieldMapWarnings = resolvedHeaders.fieldMapWarnings;
     result.autoMappings = resolvedHeaders.autoMappings;
@@ -2312,6 +2321,7 @@ function appendRelationalArgs(args: string[], p: ParsedRow, mode: "create" | "pa
 /** Append item fields shared by create and update mutation commands. */
 function appendMutableItemArgs(args: string[], p: ParsedRow, preserveEmptyBody: boolean): void {
   if (preserveEmptyBody ? p.body !== undefined : Boolean(p.body)) args.push("--body", p.body ?? "");
+  if (p.description) args.push("--description", p.description);
   if (p.priority !== undefined) args.push("--priority", String(p.priority));
   if (p.type) args.push("--type", p.type);
   if (p.deadline) args.push("--deadline", p.deadline);
@@ -2344,6 +2354,7 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
   const values = buildMutationIntent({ title: p.title, ...(p.type ? { type: p.type } : {}), ...(p.status ? { status: p.status } : {}),
     ...(!update && p.status === undefined ? { status: resolveRuntimeStatusRegistry(settings.schema).open_status } : {}),
     ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.body !== undefined ? { body: p.body } : {}),
+    ...(p.description ? { description: p.description } : {}),
     ...(p.deadline ? { deadline: p.deadline } : {}), ...csvRelationalOptions(p),
     ...(update ? { addTags: tags } : { tags: tags.join(",") }) }, update ? "patch" : "create");
   const options = update ? values : pinCreateDefaults(values, settings);
@@ -2636,7 +2647,7 @@ interface CsvValidateOptions {
   fieldMap: Record<string, string>;
   encoding?: SupportedEncoding;
   autoMap?: boolean;
-  /** The CSV file has no header row; map columns positionally to IMPORT_COLUMNS. */
+  /** The CSV file has no header row; map columns positionally to POSITIONAL_COLUMNS. */
   skipHeaders?: boolean;
 }
 
@@ -3276,7 +3287,7 @@ export default {
         "Import pm items from a CSV file with full RFC-4180 parsing (quoted fields, " +
         "embedded newlines, escaped quotes, BOM, CRLF). Expected columns: title, type, " +
         "status, priority, tags, deadline, body, parent, assignee, sprint, release, " +
-        "blocked_by. Only 'title' is required. Use --map to remap arbitrary headers, " +
+        "blocked_by, description. Only 'title' is required. Use --map to remap arbitrary headers, " +
         "--auto-map to infer common aliases (e.g. summary->title), " +
         "--key for idempotent re-import (upsert), --encoding for non-UTF-8 files, " +
         "--source to record import provenance in the csv_source field, and " +
@@ -3600,6 +3611,7 @@ export {
   discoverCustomFields,
   EXPORT_COLUMNS,
   IMPORT_COLUMNS,
+  POSITIONAL_COLUMNS,
   StreamingCSVParser,
   streamCSVFile,
   levenshtein,

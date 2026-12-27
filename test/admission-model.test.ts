@@ -20,7 +20,7 @@ function random(seed: number): () => number {
 /** Compare every native field the legacy CSV mutation adapter touches through SDK readback. */
 async function state(root: string, id: string): Promise<unknown> {
   const doc = await readUpdateDocument(root, id);
-  const fields = ["title", "type", "status", "priority", "tags", "deadline", "parent", "assignee", "sprint", "release", "blocked_by", "close_reason"];
+  const fields = ["title", "description", "type", "status", "priority", "tags", "deadline", "parent", "assignee", "sprint", "release", "blocked_by", "close_reason"];
   return { body: doc.body, ...Object.fromEntries(fields.map(key => [key, doc.metadata[key]])),
     dependencies: doc.metadata.dependencies?.map(edge => ({ id: edge.id, kind: edge.kind })) };
 }
@@ -50,7 +50,7 @@ async function roundTrip(base: string, root: string, oracle: string, csv: string
       const userTags = (m.tags ?? []).filter(tag => !["csv-key:", "csv-source:", "csv-tx:", "csv-txrow:"].some(prefix => tag.startsWith(prefix)));
       const scope = { parent: m.parent, assignee: m.assignee, sprint: m.sprint, release: m.release, blockedBy: m.blocked_by };
       const unset = Object.entries({ parent: m.parent, assignee: m.assignee, sprint: m.sprint, release: m.release, blocked_by: m.blocked_by }).filter(([, value]) => value === undefined).map(([field]) => field);
-      await create({ id, title: m.title, type: m.type, status: m.status, priority: m.priority, body: document.body, deadline: m.deadline,
+      await create({ id, title: m.title, type: m.type, status: m.status, priority: m.priority, body: document.body, description: m.description, deadline: m.deadline,
         tags: [...userTags, `csv-tx:${transactionId}`, marker].join(","), ...scope, unset: [...unset, "reviewer", "goal", "objective"],
         clearDeps: true, clearFiles: true, clearDocs: true, clearTests: true, author: "pm-csv" }, { pmRoot: reference });
       assert.deepEqual(await state(target, id), await state(reference, id));
@@ -92,7 +92,7 @@ test("seeded admission/import/export sequences compare SDK state to a native ref
         await focus(ambient[1], {}, { pmRoot: root });
         const parent = slot % 2 ? ambient[0] : "", blocked = slot % 2 ? "" : ambient[1];
         const raw = { title: ` Model ${slot} `, type: "Task", status: custom, priority: String(slot), tags: "Alpha,Beta",
-          deadline: "2027-01-02", body: `\n Body ${slot} \r\n tail \n`, parent, assignee: " User ", sprint: " Sprint ", release: " Release ", blocked_by: blocked };
+          deadline: "2027-01-02", body: `\n Body ${slot} \r\n tail \n`, parent, assignee: " User ", sprint: " Sprint ", release: " Release ", blocked_by: blocked, description: `\n Short ${slot} \r\n text \n` };
         const row = IMPORT_COLUMNS.map(key => raw[key]);
         writeFileSync(file, serializeCSV([[...IMPORT_COLUMNS], row], { delimiter: ",", eol: "\r\n" }));
         const options: CsvImportOptions = { delimiter: ",", fieldMap: {}, dryRun: false, atomic: true, admission: {}, commitTransaction: opts => commitWorkspaceTransaction({ ...opts, pmRoot: root }) };
@@ -102,7 +102,7 @@ test("seeded admission/import/export sequences compare SDK state to a native ref
         const journal = (await runWorkspaceTransactionGc(root, { dryRun: true, retentionDays: Infinity })).entries.find(e => basename(e.file).startsWith("csv-import-"))!;
         const transactionId = basename(journal.file, ".json");
         // The reference transition passes original field values through the SDK itself; protocol tags come from the SDK-owned transaction identity.
-        await create({ id, title: raw.title, type: raw.type, status: custom, priority: raw.priority, deadline: raw.deadline, body: raw.body,
+        await create({ id, title: raw.title, type: raw.type, status: custom, priority: raw.priority, deadline: raw.deadline, body: raw.body, description: raw.description,
           tags: `Alpha,Beta,csv-tx:${transactionId},csv-txrow:${transactionId}#0`,
           parent: parent || undefined, assignee: raw.assignee, sprint: raw.sprint, release: raw.release,
           blockedBy: blocked || undefined, unset: [...(!parent ? ["parent"] : []), ...(!blocked ? ["blocked_by"] : [])], clearDeps: !blocked,

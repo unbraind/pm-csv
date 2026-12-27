@@ -74,7 +74,7 @@ test("unchanged atomic CSV with every importable field and accepted native forms
     const refs = ["abcd", "#ABCD", parent.toUpperCase(), ` ${parent} `, "none", " NuLl "];
     const scopes = ["none", " NuLl ", " Owner ", "Café 😀", "\tMiXeD\t", ""];
     const rows = Array.from({ length: 12 }, (_, i) => [`Replay ${i}`, ["Task", "task"][i % 2], ["open", "todo", "doing", "blocked"][i % 4],
-      String(i % 5), " Alpha,α,ALPHA ", "2030-01-01", `\n\n Body ${i}\nUnicode 😀  \n`, refs[i % refs.length], scopes[i % scopes.length], scopes[(i + 1) % scopes.length], scopes[(i + 2) % scopes.length], refs[(i + 1) % refs.length]]);
+      String(i % 5), " Alpha,α,ALPHA ", "2030-01-01", `\n\n Body ${i}\nUnicode 😀  \n`, refs[i % refs.length], scopes[i % scopes.length], scopes[(i + 1) % scopes.length], scopes[(i + 2) % scopes.length], refs[(i + 1) % refs.length], `\n Short ${i} \r\n text 😀 \n`]);
     assert.equal(rows[0].length, IMPORT_COLUMNS.length, "the matrix owns every importable field");
     const matrix = join(f.base, "matrix.csv"); writeFileSync(matrix, serializeCSV([[...IMPORT_COLUMNS], ...rows], { delimiter: ",", eol: "\r\n" }));
     assert.equal((await importCSV(f.root, matrix, options)).imported, rows.length);
