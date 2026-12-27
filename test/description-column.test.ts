@@ -2,10 +2,13 @@ import "./support/isolated-environment.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PmClient, commitWorkspaceTransaction } from "@unbrained/pm-cli/sdk";
 import { buildCsvExport, importCSV, parseCSV, resolveImportFieldMap, POSITIONAL_COLUMNS } from "../index.ts";
+
+// The import runs the pm command: take the one of this project, not another one on this machine.
+process.env.PATH = [join(import.meta.dirname, "..", "node_modules", ".bin"), process.env.PATH].join(delimiter);
 
 const TEXT = "Pictures lie on their side,\n\"always\"";
 
@@ -40,6 +43,7 @@ for (const atomic of [false, true]) {
     const { load } = await tracker(t);
     const options = { keyField: "title", atomic };
     await load("title,description\nRoses,Before March\nBeans,From May\n", options);
+    await load("title,description\nBeans,-\n", options);
     const { items } = await load("title,description,priority\nRoses,In April,1\nBeans,,2\n", options);
     assert.deepEqual(items, [{ title: "Beans", description: "From May", body: "" }, { title: "Roses", description: "In April", body: "" }]);
   });
@@ -47,6 +51,7 @@ for (const atomic of [false, true]) {
 
 test("a header called description means the description, and files without a header keep their twelve columns", async (t) => {
   assert.deepEqual(resolveImportFieldMap(["title", "description", "notes"], {}, true).fieldMap, { notes: "body" });
+  assert.deepEqual(resolveImportFieldMap(["title", "desc"], {}, true).fieldMap, {}, "a column that --key may name keeps its name");
   assert.deepEqual(POSITIONAL_COLUMNS, ["title", "type", "status", "priority", "tags", "deadline", "body", "parent", "assignee", "sprint", "release", "blocked_by"]);
   const { load } = await tracker(t);
   assert.deepEqual((await load("Roses,Task,open,2,,,Long text\n", { skipHeaders: true })).items, [{ title: "Roses", description: "", body: "Long text" }]);

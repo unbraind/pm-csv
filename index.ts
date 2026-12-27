@@ -953,7 +953,6 @@ const AUTO_MAP_ALIASES: Record<string, readonly string[]> = {
   tags: ["labels", "label", "tag"],
   deadline: ["due", "due_date", "due-date", "target_date", "target-date"],
   body: ["details", "notes"],
-  description: ["desc"],
   parent: ["parent_id", "parent-id", "epic", "epic_id", "epic-id"],
   assignee: ["owner", "assigned_to", "assigned-to", "assigned"],
   sprint: ["iteration", "sprint_name", "sprint-name"],
@@ -1261,7 +1260,8 @@ function rowFields(
       release: get("release") || undefined,
       // Accept both blocked_by and a friendlier blocked-by header.
       blocked_by: get("blocked_by") || get("blocked-by") || undefined,
-      description: get("description") ? row[col("description")] : undefined,
+      // A lone dash stands for "nothing" in many tables, and the pm command would read it as "take the standard input".
+      description: ["", "-"].includes(get("description")) ? undefined : row[col("description")],
     },
   };
 }

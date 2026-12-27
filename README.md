@@ -405,7 +405,7 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 | `sprint` | Sprint identifier | Maps to `pm create --sprint` |
 | `release` | Release identifier | Maps to `pm create --release` |
 | `blocked_by` | Blocked-by item id or reason | Maps to `pm create --blocked-by` (legacy `blocked-by` header accepted) |
-| `description` | Short description | Supports multiline when quoted. A file without a header row (`--skip-headers`) has no description; its order of columns is fixed |
+| `description` | Short description | Supports multiline when quoted. A cell with only `-` counts as empty. A file without a header row (`--skip-headers`) has no description; its order of columns is fixed |
 
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
 
