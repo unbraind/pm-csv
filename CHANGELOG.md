@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The description of an item is lost in a CSV export and import ([pm-csv-description-column](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-description-column.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Fixed

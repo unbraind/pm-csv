@@ -8,7 +8,7 @@ import type { PmSettings } from "@unbrained/pm-cli/sdk";
 import type { ImportRowFilter } from "./index.ts";
 import { readPinnedSettings, verifySettings, withSettings } from "./settings-snapshot.ts";
 import { mutationMessageBase } from "./mutation-intent.ts";
-import { StreamingCSVParser, IMPORT_COLUMNS, resolveDelimiter, resolveEncoding, stripBOM, parseFieldMap,
+import { StreamingCSVParser, IMPORT_COLUMNS, POSITIONAL_COLUMNS, resolveDelimiter, resolveEncoding, stripBOM, parseFieldMap,
   resolveImportFieldMap, applyFieldMap, validateFieldMapTargets, checkMapSourcesPresent, validateParsedCSV, strictValidationIssues, readBoolOption } from "./index.ts";
 
 /** Hard allocation and materialization ceilings; callers can only lower them. Units are UTF-16 code units unless named bytes. */
@@ -254,7 +254,7 @@ async function scan(pmRoot: string, file: string, opts: Required<AdmissionOption
   const stopInitial = (): void => {
     if (opts.mode === "initial" && record >= opts.initialRows + (opts.skipHeaders ? 0 : 1)) throw stop;
   };
-  if (opts.skipHeaders) setHeaders([...IMPORT_COLUMNS]);
+  if (opts.skipHeaders) setHeaders([...POSITIONAL_COLUMNS]);
   const parser = new StreamingCSVParser(opts.delimiter, row => {
     record++;
     if (!row.some(cell => cell.trim())) { stopInitial(); return; }

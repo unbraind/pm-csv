@@ -1,0 +1,27 @@
+id: pm-csv-description-column
+title: The description of an item is lost in a CSV export and import
+description: "csv export had no column for the description, the main text of an item, and csv import ignored a column with that name without a word. With --auto-map the text became the body. The README called the round trip lossless."
+type: Issue
+status: closed
+priority: 1
+tags[2]: csv,data-loss
+created_at: "2026-12-27T18:24:19.966Z"
+updated_at: "2026-12-27T19:49:17.428Z"
+closed_at: "2026-12-27T18:24:29.795Z"
+completed_at: "2026-12-27T18:24:29.795Z"
+author: claude-orchestrator
+acceptance_criteria: "Export and import carry the description, also in one transaction; an empty cell leaves it alone; files without a header row keep their positions"
+repro_steps: "Create an item with a description, run pm csv export, import the file into another tracker"
+resolution: "description is a column of export and import; --auto-map maps details and notes to the body, and a description to the description; the order of columns in files without a header row stays as it was"
+expected_result: Nothing of the description is lost
+actual_result: 500 random sequences compare it with a native reference; a packed installation moved it between two trackers
+files[3]{path,scope}:
+  index.ts,project
+  test/admission-model.test.ts,project
+  test/description-column.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/description-column.test.ts,project,claude-orchestrator,"2026-12-27T18:24:28.332Z",local_mutation,feat/description-column
+docs[1]{path,scope}:
+  README.md,project
+close_reason: The description is a column of its own
+body: ""

@@ -236,7 +236,7 @@ pm csv import tasks.csv --type Feature --priority 1 # AND: Feature *and* priorit
 
 **Required column:** `title`
 
-**Optional columns:** `type`, `status`, `priority`, `tags`, `deadline`, `body`, `parent`, `assignee`, `sprint`, `release`, `blocked_by`
+**Optional columns:** `type`, `status`, `priority`, `tags`, `deadline`, `body`, `parent`, `assignee`, `sprint`, `release`, `blocked_by`, `description`
 
 ---
 
@@ -311,7 +311,7 @@ pm csv export --excel --output for-excel.csv
 | `--excel` | boolean | false | Excel-friendly output: CRLF line endings **and** a UTF-8 BOM prefix |
 
 **Export columns (fixed order):**
-`id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at`
+`id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description`
 
 #### Custom-field discovery (`--all-fields`)
 
@@ -383,10 +383,10 @@ Register the importer in your pm-cli config to automatically pull from a CSV fil
 The first row must be a header row. Column names are **case-insensitive**. Column order does not matter. Only `title` is required.
 
 ```csv
-title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by
-"Add login page",Feature,open,2,"auth,ui",2026-05-30,"Landing page with email+password login",,alice,Sprint-12,v1.0,
-"Fix navbar bug",Issue,in_progress,1,"bug,ui",,"Navbar collapses on mobile Safari",,bob,Sprint-12,v1.0,
-"Write API docs",Task,open,3,docs,,,,,Sprint-13,v1.1,Fix navbar bug
+title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,description
+"Add login page",Feature,open,2,"auth,ui",2026-05-30,"Landing page with email+password login",,alice,Sprint-12,v1.0,,Let people sign in
+"Fix navbar bug",Issue,in_progress,1,"bug,ui",,"Navbar collapses on mobile Safari",,bob,Sprint-12,v1.0,,The menu cannot be opened
+"Write API docs",Task,open,3,docs,,,,,Sprint-13,v1.1,Fix navbar bug,
 ```
 
 ### Column reference
@@ -399,12 +399,13 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 | `priority` | Numeric priority | Integer |
 | `tags` | Comma-separated tags | Quote the field if tags contain commas |
 | `deadline` | Deadline | ISO 8601, e.g. `2026-05-30` (legacy `due_date` header accepted) |
-| `body` | Description / body text | Supports multiline when quoted |
+| `body` | Long text of the item | Supports multiline when quoted |
 | `parent` | Parent item id | Maps to `pm create --parent` |
 | `assignee` | Assignee | Maps to `pm create --assignee` |
 | `sprint` | Sprint identifier | Maps to `pm create --sprint` |
 | `release` | Release identifier | Maps to `pm create --release` |
 | `blocked_by` | Blocked-by item id or reason | Maps to `pm create --blocked-by` (legacy `blocked-by` header accepted) |
+| `description` | Short description | Supports multiline when quoted. A cell with only `-` counts as empty. A file without a header row (`--skip-headers`) has no description; its order of columns is fixed |
 
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
 
@@ -430,8 +431,8 @@ Exports use the same CSV format and can be re-imported. An extra read-only
 ignored on import.
 
 ```csv
-id,title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,csv_source,created_at,updated_at
-pm-abc123,Add login page,Feature,open,2,"auth,ui",2026-05-30,Landing page,,alice,Sprint-12,v1.0,,jira-export,2026-05-01T10:00:00Z,2026-05-09T12:00:00Z
+id,title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,csv_source,created_at,updated_at,description
+pm-abc123,Add login page,Feature,open,2,"auth,ui",2026-05-30,Landing page,,alice,Sprint-12,v1.0,,jira-export,2026-05-01T10:00:00Z,2026-05-09T12:00:00Z,Let people sign in
 ```
 
 ---
@@ -502,7 +503,7 @@ pm csv export --columns id,title,status --output todos.csv
 pm csv-export export --columns title,priority      # native export pipeline
 ```
 
-Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at.
+Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description.
 
 ## License
 
