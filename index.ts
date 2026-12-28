@@ -2148,9 +2148,9 @@ async function importCSVAtomicInternal(
     }
     if (!owned || row.isUpdate) continue;
     const document = await readUpdateDocument(pmRoot, owned);
-    /** Closing an item takes its assignee and its blocker away, so they are not expected as long as it is closed. */
+    /** Closing an item takes its assignee and its blocker away, so a finished row does not expect them while the item is closed. */
     const kept = (key: "assignee" | "blocked_by"): string | undefined =>
-      document.metadata.status === "closed" && document.metadata[key] === undefined ? undefined : row.parsed[key];
+      row.parsed.status === "closed" && document.metadata.status === "closed" && document.metadata[key] === undefined ? undefined : row.parsed[key];
     if (!matchesMutationScope(document, { parent: row.parsed.parent, assignee: kept("assignee"),
       sprint: row.parsed.sprint, release: row.parsed.release, blockedBy: kept("blocked_by"),
       ...(!row.parsed.blocked_by ? { dep: [] } : {}) }, comparisonSettings, undefined, "patch")) {

@@ -88,6 +88,11 @@ test("a transaction with a finished row can be repeated, until its item is open 
   const { items } = await client.list({ status: "all" }) as { items: Array<{ id: string }> };
   await client.update(items[0]!.id, { status: "open" });
   await assert.rejects(load(table, { atomic: true }), /replay scope differs/u);
+  // An open row expects its assignee, also when somebody closed the item in the meantime.
+  const open = "title,status,assignee\nBeans,open,bob\n";
+  await load(open, { atomic: true });
+  await client.close((await client.list({ status: "open" }) as { items: Array<{ id: string; title: string }> }).items.find(({ title }) => title === "Beans")!.id, "done");
+  await assert.rejects(load(open, { atomic: true }), /replay scope differs/u);
 });
 
 test("a day that is no date refuses the row before anything is written", async (t) => {
