@@ -421,14 +421,17 @@ every item gets a new id. A table of another tool can use its own keys:
 pm csv import issues.csv --map "Issue key=id,Parent key=parent,Blocked by=blockers"
 ```
 
-The order of the rows does not matter: a row is imported after the rows that it names.
-When two rows have one `id`, it means the first. Any other value means an item of the
-tracker, or for `blocked_by` a reason in words. A blocker that is neither is left out
-with a message, and the row is imported.
+The order of the rows does not matter, and rows can name each other, for example a parent
+that waits for its child: relations to rows further down are written when all rows are
+imported. When two rows have one `id`, it means the first. Any other value means an item
+of the tracker, or for `blocked_by` a reason in words.
 
-- `--stream` cannot look ahead, so a row can only name rows above it.
-- `--atomic` does not link rows of the file and does not read `blockers`. Use
-  [`pm csv join`](#cross-table-reference-joins) for that.
+A relation to a row that was not imported, for example because of a filter, is left out
+with a message. When pm refuses a relation, for example for a circle of parents, the item
+stays and the row is reported as an error.
+
+`--atomic` does not link rows of the file and does not read `blockers`. Use
+[`pm csv join`](#cross-table-reference-joins) for that.
 
 An export writes the ids of all blockers into `blockers`. Other kinds of relations are
 not exported.

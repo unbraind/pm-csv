@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension from "../index.ts";
-import { blockersCell, linkOrder, resolveLinks } from "../file-links.ts";
+import extension, { readBlockers } from "../index.ts";
+import { blockersOf } from "../file-links.ts";
+import { describeTable, importNegotiatedTable } from "../table-schema.ts";
 
 /** Real trackers with the extension; each has its own prefix, so that ids of one mean nothing in the other. */
 async function trackers(t: TestContext, ...names: string[]) {
@@ -26,6 +27,7 @@ async function trackers(t: TestContext, ...names: string[]) {
     assert.equal(spawnSync("pm", ["--pm-path", root, "init", name, "--defaults"], { encoding: "utf8" }).status, 0);
     return {
       pm,
+      root,
       run: async (command: string, options: Record<string, unknown>, ...args: string[]) =>
         (await harness.runCommand({ command, args, pmRoot: root, options })).result as { imported: number; updated: number; errors: string[] },
       /** Parent and blockers of every item by the titles. */
@@ -51,56 +53,59 @@ test("an export brings its hierarchy and all blockers into another tracker, and 
   assert.deepEqual([imported, updated, errors, to!.relations()], [0, 5, [], expected]);
 });
 
-test("keys of another tool link rows, and an unknown blocker costs only itself", async (t) => {
+test("keys of another tool link rows, and every other value means what it meant before", async (t) => {
   const { file, trackers: [pm] } = await trackers(t, "own");
   pm!.pm("create", "task", "here already", "--id", "here");
-  writeFileSync(file, "Issue key,title,parent,blocked_by,Blocks this\nK-3,leaf,K-2,,K-9\nK-2,child,K-1,,\"K-1, own-here;K-9\"\nK-1,base,own-here,waiting for the customer,\nK-1,twin,,,\n");
-  const said: string[] = [];
-  t.mock.method(console, "error", (line: string) => { said.push(line); });
+  writeFileSync(file, "Issue key,title,parent,blocked_by,Blocks this\nK-3,leaf,K-2,,\nK-2,child,K-1,,\"K-1, own-here\"\nK-1,base,own-here,waiting for the customer,\nK-1,twin,,,\n");
   assert.equal((await pm!.run("csv import", { map: "issue key=id,blocks this=blockers" }, file)).imported, 4);
   assert.deepEqual(pm!.relations(), { "here already": ["", "", ""], base: ["here already", "", "waiting for the customer"], twin: ["", "", ""], child: ["base", "base+here already", ""], leaf: ["child", "", ""] });
-  assert.deepEqual(said.filter((line) => line.startsWith("Row")), [3, 2].map((row) => `Row ${row}: left out K-9 as blocker: neither a row of the file nor an item of the tracker`));
 });
 
-test("a keyed import adds only the blockers that an item lacks", async (t) => {
+for (const stream of [false, true]) {
+  test(`${stream ? "a stream" : "an import"} links rows in any order, and a parent can wait for its child`, async (t) => {
+    const { file, trackers: [pm] } = await trackers(t, "own");
+    writeFileSync(file, (stream ? ",\n" : "") + "id,title,parent,blocked_by,blockers,status\n1,early,4,3,,closed\n2,waits,,,3 1,open\n3,child,2,,,open\n4,late,,,,open\n");
+    assert.equal((await pm!.run("csv import", { stream }, file)).imported, 4);
+    assert.deepEqual(pm!.relations(), { early: ["late", "child", "child"], waits: ["", "child+early", ""], child: ["waits", "", ""], late: ["", "", ""] });
+  });
+}
+
+test("a relation that cannot be written costs only itself", async (t) => {
+  const { file, trackers: [pm] } = await trackers(t, "own");
+  writeFileSync(file, "id,title,parent,blockers,status\n1,one,2,\"4 5\",open\n2,two,1,,open\n3,three,3,,open\n4,four,,,open\n5,five,,,closed\n6,six,,gone,open\n");
+  const said: string[] = [];
+  t.mock.method(console, "error", (line: string) => { said.push(line); });
+  await assert.rejects(pm!.run("csv import", { status: "open" }, file), /3 row error\(s\): imported 5, updated 0, skipped 1/);
+  assert.deepEqual(pm!.relations(), { one: ["", "four", ""], two: ["one", "", ""], three: ["", "", ""], four: ["", "", ""], six: ["", "", ""] });
+  const rows = said.filter((line) => line.startsWith("Row")).map((line) => line.split("\n")[0]!);
+  assert.equal(rows[0], "Row 2: left out the relation to 5: that row was not imported");
+  assert.deepEqual(rows.slice(1).map((line) => /^Row (\d): item own-\w+ was imported without (--\w+)/.exec(line)?.slice(1).join(" ")), ["2 --parent", "4 --parent", "7 --dep"]);
+});
+
+test("a keyed import adds only the blockers that an item lacks, and the last row of a key counts", async (t) => {
   const { file, trackers: [pm] } = await trackers(t, "own");
   writeFileSync(file, "key,title\na,A\n");
   await pm!.run("csv import", { key: "key" }, file);
   const id = pm!.pm("list", "--all").items[0]!.id;
   for (const title of ["one", "two"]) pm!.pm("create", "task", title, "--id", title);
   pm!.pm("update", id, "--dep", "id=own-one,kind=blocked_by");
-  writeFileSync(file, "key,title,blockers\na,A,own-one own-two\n");
+  writeFileSync(file, "id,key,title,parent,blocked_by,blockers\n1,b,child,3,,\n2,a,First,,own-two,\n3,a,Last,,,own-one own-two\n");
   for (let round = 0; round < 2; round++) {
     await pm!.run("csv import", { key: "key" }, file);
-    assert.deepEqual(pm!.relations()["A"], ["", "one+two", ""]);
+    assert.deepEqual([pm!.relations()["Last"], pm!.relations()["child"]], [["", "one+two", "two"], ["Last", "", ""]]);
   }
 });
 
-test("a stream links a row to the rows above it", async (t) => {
-  const { file, trackers: [pm] } = await trackers(t, "own");
-  writeFileSync(file, "id,title,parent\n1,base,\n2,child,1\n3,early,4\n4,late,\n");
-  await assert.rejects(pm!.run("csv import", { stream: true }, file), /imported 3, updated 0, skipped 1/);
-  assert.deepEqual(pm!.relations(), { base: ["", "", ""], child: ["base", "", ""], late: ["", "", ""] });
+test("a saved schema keeps the columns that link rows", async (t) => {
+  const { trackers: [pm] } = await trackers(t, "own");
+  const table = "Key,Name,Waits for\nK-1,first,K-2\nK-2,second,\n";
+  const { schema } = await describeTable(pm!.root, table, { fieldMap: { key: "id", name: "title", "waits for": "blockers" } });
+  assert.equal((await importNegotiatedTable(pm!.root, table, schema)).imported, 2);
+  assert.deepEqual(pm!.relations(), { first: ["", "second", ""], second: ["", "", ""] });
 });
 
-test("rows follow the rows that they name, also in circles and in a very deep hierarchy", () => {
-  const row = (id: string, parent?: string, blocked_by?: string, blockers?: string[]) => ({ id, parent, blocked_by, blockers });
-  assert.deepEqual(linkOrder([row("a"), row("b"), row("")]), [0, 1, 2], "nothing to order");
-  assert.deepEqual(linkOrder([row("a", "b", "c", ["d"]), row("b", "d"), row("c"), row("d", "gone")]), [3, 1, 2, 0]);
-  assert.deepEqual(linkOrder([row("a", "b"), row("b", "a"), row("c", "c")]), [1, 0, 2]);
-  const deep = Array.from({ length: 50_000 }, (_, n) => row(String(n), String(n + 1)));
-  assert.deepEqual(linkOrder(deep).slice(0, 2), [49_999, 49_998]);
-});
-
-test("the tracker is read only for a row with blockers", () => {
-  const items = new Map([["a", "pm-1"]]);
-  let reads = 0;
-  const tracker = () => { reads++; return new Map([["pm-1", []], ["pm-2", ["pm-1"]]]); };
-  assert.deepEqual(resolveLinks({ parent: "a", blocked_by: "legal, sales" }, items, tracker), { row: { parent: "pm-1", blocked_by: "legal, sales" }, unknown: [] });
-  assert.equal(reads, 0);
-  assert.deepEqual(resolveLinks({ blocked_by: "a", blockers: ["a", "x", "pm-2"] }, items, tracker), { row: { parent: undefined, blocked_by: "pm-1", blockers: ["pm-2"] }, unknown: ["x"] });
-  assert.deepEqual(resolveLinks({ blockers: ["a"] }, items, tracker, "pm-2").row, { parent: undefined, blocked_by: undefined });
-  assert.deepEqual(resolveLinks({ blockers: ["a"] }, items, tracker, "pm-new").row.blockers, ["pm-1"]);
-  assert.equal(blockersCell({ dependencies: null }), "");
-  assert.equal(blockersCell({ dependencies: [{ id: "x-1", kind: "blocked_by" }, { id: "x-1", kind: "blocked_by" }, { id: "x-3", kind: "related" }, { kind: "blocked_by" }, { id: "x-2", kind: "blocked_by" }] }), "x-1,x-2");
+test("only blockers with an id count, each one once, and an item that cannot be read has none", () => {
+  assert.deepEqual(readBlockers("", "x-1", () => ({ status: 3, stdout: "", stderr: "not found", output: [], pid: 0, signal: null })), []);
+  assert.deepEqual(blockersOf({ dependencies: null }), []);
+  assert.deepEqual(blockersOf({ dependencies: [{ id: "x-1", kind: "blocked_by" }, { id: "x-1", kind: "blocked_by" }, { id: "x-3", kind: "related" }, { kind: "blocked_by" }, { id: "x-2", kind: "blocked_by" }] }), ["x-1", "x-2"]);
 });

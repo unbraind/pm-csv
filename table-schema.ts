@@ -4,12 +4,12 @@ import { resolve } from "node:path";
 import { resolveItemTypeRegistry, resolveRuntimeStatusRegistry, PmCliError } from "@unbrained/pm-cli/sdk";
 import { readPinnedSettings, verifySettings, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
-import { IMPORT_COLUMNS, parseCSV, stripBOM, resolveDelimiter, parseFieldMap, resolveImportFieldMap,
+import { MAP_TARGETS, parseCSV, stripBOM, resolveDelimiter, parseFieldMap, resolveImportFieldMap,
   validateFieldMapTargets, checkMapSourcesPresent, validateParsedCSV, strictValidationIssues,
   normalizeStatus, importParsedCSV, readBoolOption } from "./index.ts";
 
 /** Fields supported by the existing CSV import core; other columns are explicitly ignored. */
-export type TableField = typeof IMPORT_COLUMNS[number];
+export type TableField = typeof MAP_TARGETS[number];
 /** Stable machine-readable refusal categories. Messages never echo source values or paths. */
 export type TableRefusalCode = "csv_table_invalid" | "csv_schema_invalid" | "csv_schema_changed" |
   "csv_domain_changed" | "csv_target_changed" | "csv_schema_io" | "csv_table_import_failed" | "csv_table_settings_changed";
@@ -155,7 +155,7 @@ async function describeTableInternal(pmRoot: string, text: string, options: Desc
   const { fieldMap } = resolveImportFieldMap(headers, explicit, options.autoMap ?? false);
   const columns = table[0].map((name, index) => {
     const field = Object.hasOwn(fieldMap, headers[index]) ? fieldMap[headers[index]] : headers[index];
-    return { name, domain: inferDomain(table.slice(1).map(row => row[index])), field: IMPORT_COLUMNS.includes(field as TableField) ? field as TableField : null };
+    return { name, domain: inferDomain(table.slice(1).map(row => row[index])), field: MAP_TARGETS.includes(field as TableField) ? field as TableField : null };
   });
   const target = await targetContract(pmRoot);
   validateMapping(table, columns, target);
@@ -183,7 +183,7 @@ export function parseTableSchema(value: unknown): TableSchema {
   const columns = value.columns.map((column: unknown): TableSchema["columns"][number] => {
     if (!record(column) || typeof column.name !== "string" || !column.name.trim() || column.name.length > 128 ||
         !record(column.domain) || !["empty", "integer", "decimal", "boolean", "text"].includes(String(column.domain.kind)) ||
-        typeof column.domain.nullable !== "boolean" || (column.field !== null && !IMPORT_COLUMNS.includes(column.field as TableField))) throw invalid;
+        typeof column.domain.nullable !== "boolean" || (column.field !== null && !MAP_TARGETS.includes(column.field as TableField))) throw invalid;
     return { name: column.name, domain: { kind: column.domain.kind as TableDomain["kind"], nullable: column.domain.nullable }, field: column.field as TableField | null };
   });
   const fields = columns.flatMap(column => column.field === null ? [] : [column.field]);
@@ -301,7 +301,7 @@ export function registerTableSchemaCommands(api: ExtensionApi): void {
     async run(ctx) {
       const schemaFile = ctx.options["schema"] as string | undefined;
       const keyField = ctx.options["key"] as TableField | undefined;
-      if (!schemaFile || (keyField !== undefined && !IMPORT_COLUMNS.includes(keyField))) {
+      if (!schemaFile || (keyField !== undefined && !MAP_TARGETS.includes(keyField))) {
         throw new TableSchemaRefusal("csv_schema_invalid", "Provide --schema saved.json and, optionally, a supported import field for --key.");
       }
       const { text, saved } = readInputs(ctx.args[0], schemaFile);

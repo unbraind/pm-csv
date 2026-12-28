@@ -6,65 +6,72 @@
  * of the file therefore means that row. A file of another tool can do the same
  * with its own keys (`--map "issue key=id"`). Every other value means an item
  * of the tracker, as before. When two rows have one id, it means the first.
+ *
+ * A row can name a later one, and rows can name each other. So each row first
+ * becomes an item, and the relations to later rows follow when all of them are.
  */
 
-/** The cells of a row that can name other rows. */
-export interface LinkedRow {
+/** The relations of a row as its cells name them. */
+export interface RowLinks {
   parent?: string;
   /** One name, or a reason in words. */
   blocked_by?: string;
   /** Any number of names. */
-  blockers?: string[];
+  blockers: string[];
+}
+
+/** Relations to write after the rows, with item ids. */
+export interface OpenLinks {
+  line: number;
+  item: string;
+  /** The values of the pm options --parent, --blocked-by and of each blocker. */
+  parent?: string;
+  blockedBy?: string;
+  blockers: string[];
+  /** Named rows that did not become items. */
+  missing: string[];
 }
 
 /** The names in a `blockers` cell. */
 export const blockerNames = (cell: string): string[] => [...new Set(cell.split(/[,;|\s]+/).filter(Boolean))];
 
-/** The `blockers` cell of an item: the ids of all items that block it. */
-export const blockersCell = ({ dependencies }: { dependencies?: Array<{ id?: string; kind: string }> | null }): string =>
-  [...new Set((dependencies ?? []).flatMap(({ id, kind }) => id && kind === "blocked_by" ? [id] : []))].join(",");
+/** The ids of all items that block an item. */
+export const blockersOf = ({ dependencies }: { dependencies?: Array<{ id?: string; kind: string }> | null }): string[] =>
+  [...new Set((dependencies ?? []).flatMap(({ id, kind }) => id && kind === "blocked_by" ? [id] : []))];
 
-/**
- * Order rows so that a row follows the rows that it names, because an item can
- * only point to one that exists. Rows without relations keep their order, and
- * in a circle the row that comes first in the file stays behind the others.
- *
- * @param rows - The relations of each row and its `id` cell.
- * @returns The indexes of all rows.
- */
-export function linkOrder(rows: ReadonlyArray<LinkedRow & { id: string }>): number[] {
-  const first = new Map<string, number>();
-  rows.forEach(({ id }, index) => { if (id && !first.has(id)) first.set(id, index); });
-  const targets = rows.map(({ parent = "", blocked_by = "", blockers = [] }) => [parent, blocked_by, ...blockers].flatMap((name) => first.get(name) ?? []));
-  const order: number[] = [], seen = new Set<number>();
-  for (const start of rows.keys()) {
-    if (seen.has(start)) continue;
-    seen.add(start);
-    for (const path = [start]; path.length;) {
-      const next = targets[path.at(-1)!]!.find((index) => !seen.has(index));
-      if (next === undefined) order.push(path.pop()!);
-      else { seen.add(next); path.push(next); }
-    }
+/** What one import knows about the rows of its file. */
+export class FileLinks {
+  readonly #rows: ReadonlySet<string>;
+  readonly #items = new Map<string, string>();
+  readonly #later: Array<RowLinks & { line: number; item: string }> = [];
+
+  /** @param names - The `id` cells of all rows, also of those that will not be imported. */
+  constructor(names: Iterable<string>) {
+    this.#rows = new Set([...names].filter(Boolean));
   }
-  return order;
-}
 
-/**
- * Point the relations of a row to items.
- *
- * @param row - The relations as the row names them.
- * @param items - The items by the `id` cells of the rows that are imported already.
- * @param tracker - The blockers of each item of the tracker before the import; asked only for a row with blockers.
- * @param own - The item that the row updates.
- * @returns The relations with item ids, without blockers that the item has already, and the blockers that nobody knows.
- */
-export function resolveLinks(row: LinkedRow, items: ReadonlyMap<string, string>, tracker: () => ReadonlyMap<string, readonly string[]>, own?: string): { row: LinkedRow; unknown: string[] } {
-  /** The item of a row, or the value itself. */
-  const item = (name: string | undefined) => items.get(name ?? "") ?? name;
-  const parent = item(row.parent), blocked_by = item(row.blocked_by);
-  if (!row.blockers?.length) return { row: { parent, blocked_by }, unknown: [] };
-  const known = tracker(), present = new Set([blocked_by, ...own ? known.get(own) ?? [] : []]);
-  const unknown = row.blockers.filter((name) => !items.has(name) && !known.has(name));
-  const blockers = row.blockers.filter((name) => !unknown.includes(name)).map((name) => item(name)!).filter((id) => !present.has(id));
-  return { row: { parent, blocked_by, ...(blockers.length ? { blockers } : {}) }, unknown };
+  /** The value to write with a row: the item of a named row, nothing while that row is no item yet, or the value itself. */
+  now(name: string | undefined): string | undefined {
+    return name && this.#rows.has(name) ? this.#items.get(name) : name;
+  }
+
+  /** Whether a name means a row that is no item yet. */
+  #waits(name: string | undefined): boolean {
+    return name !== undefined && this.#rows.has(name) && !this.#items.has(name);
+  }
+
+  /** Remember the item of a row, and those of its relations that could not be written with it. */
+  add(line: number, name: string, item: string, { parent, blocked_by, blockers }: RowLinks): void {
+    const open = { ...(this.#waits(parent) ? { parent } : {}), ...(this.#waits(blocked_by) ? { blocked_by } : {}) };
+    if (Object.keys(open).length || blockers.length) this.#later.push({ line, item, blockers, ...open });
+    if (name && !this.#items.has(name)) this.#items.set(name, item);
+  }
+
+  /** The relations that are left, once every row was imported or not. */
+  open(): OpenLinks[] {
+    return this.#later.map(({ line, item, parent, blocked_by, blockers }) => ({
+      line, item, parent: this.now(parent), blockedBy: this.now(blocked_by), blockers: blockers.flatMap((name) => this.now(name) ?? []),
+      missing: [parent, blocked_by, ...blockers].filter((name) => this.#waits(name)) as string[],
+    }));
+  }
 }

@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[3]: export,import,relations
 created_at: "2026-12-28T12:07:01.107Z"
-updated_at: "2026-12-28T12:22:03.016Z"
+updated_at: "2026-12-28T12:42:48.464Z"
 closed_at: "2026-12-28T12:22:01.349Z"
 completed_at: "2026-12-28T12:22:01.349Z"
 author: claude-orchestrator
@@ -16,6 +16,8 @@ repro_steps: "Create a child below a parent, run pm csv export, and import the f
 resolution: "The id column names a row; parent, blocked_by and the new column blockers can point to it, and rows are imported after the ones that they name"
 expected_result: "Every row arrives with its relations in a new tracker, and unchanged round trips change nothing"
 actual_result: "Five of five items arrive where four rows gave three before; six new tests, 50 random round-trip sequences and 111 neighbouring tests pass"
+comments[1]{created_at,author,text}:
+  "2026-12-28T12:42:48.463Z",claude-orchestrator,"Review of pull request 386: rows are no longer sorted. Every row is written first, and relations to rows further down follow in a second step, so circles and streams work and the last row of a key still counts."
 files[3]{path,scope,note}:
   file-links.ts,project,order and relations of rows
   index.ts,project,"blockers column, two import paths"
