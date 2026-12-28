@@ -20,16 +20,12 @@ export interface RowLinks {
   blockers: string[];
 }
 
-/** Relations to write after the rows, with item ids. */
-export interface OpenLinks {
-  line: number;
-  item: string;
-  /** The values of the pm options --parent, --blocked-by and of each blocker. */
-  parent?: string;
-  blockedBy?: string;
-  blockers: string[];
-  /** Named rows that did not become items. */
-  missing: string[];
+/** One relation to write after the rows: the pm option and its value. */
+export interface OpenLink {
+  option: "--parent" | "--blocked-by" | "--dep";
+  /** The name in the file and the value that it stands for; none when that row did not become an item. */
+  name: string;
+  value?: string;
 }
 
 /** The names in a `blockers` cell. */
@@ -39,39 +35,85 @@ export const blockerNames = (cell: string): string[] => [...new Set(cell.split(/
 export const blockersOf = ({ dependencies }: { dependencies?: Array<{ id?: string; kind: string }> | null }): string[] =>
   [...new Set((dependencies ?? []).flatMap(({ id, kind }) => id && kind === "blocked_by" ? [id] : []))];
 
+/**
+ * Why pm refused an update, in one line.
+ *
+ * @param update - The finished process.
+ * @param ended - Says how it ended without an exit status; then nobody knows what was written.
+ * @returns The reason, or nothing after a success.
+ */
+export function refusalReason({ status, stderr }: { status: number | null; stderr: string }, ended: () => string): string | undefined {
+  if (status === 0) return undefined;
+  if (status === null) return `${ended()}; it may be there already`;
+  return (/^What happened:\s+(.*)$/m.exec(stderr)?.[1] ?? stderr.trim().split("\n")[0]!).replace(/^Error: /, "").trim();
+}
+
+/**
+ * Choose the links to write to an item.
+ *
+ * pm tells the same blocker from two sources apart, so a blocker that the item
+ * has already, or gets as its `blocked_by`, is not added once more.
+ *
+ * @param links - The links of the item.
+ * @param present - The blockers that it has now, or nothing when it could not be read.
+ * @returns The links to write, and those that cannot be written with the reason.
+ */
+export function chooseLinks(links: readonly OpenLink[], present: readonly string[] | undefined): { write: OpenLink[]; leftOut: Array<[OpenLink, string]> } {
+  const write: OpenLink[] = [], leftOut: Array<[OpenLink, string]> = [];
+  const reason = links.find(({ option }) => option === "--blocked-by")?.value;
+  for (const link of links) {
+    if (link.value === undefined) leftOut.push([link, "that row was not imported"]);
+    else if (link.option !== "--dep") write.push(link);
+    else if (!present) leftOut.push([link, "the item could not be read"]);
+    else if (!present.includes(link.value) && link.value !== reason) write.push(link);
+  }
+  return { write, leftOut };
+}
+
 /** What one import knows about the rows of its file. */
 export class FileLinks {
-  readonly #rows: ReadonlySet<string>;
+  /** The `id` cells so far, and whether these are all of the file. */
+  readonly #rows: Set<string>;
+  readonly #all: boolean;
   readonly #items = new Map<string, string>();
-  readonly #later: Array<RowLinks & { line: number; item: string }> = [];
+  /** By item, because two rows of one key are one item. */
+  readonly #later = new Map<string, RowLinks & { line: number }>();
 
-  /** @param names - The `id` cells of all rows, also of those that will not be imported. */
-  constructor(names: Iterable<string>) {
-    this.#rows = new Set([...names].filter(Boolean));
+  /** @param names - The `id` cells of all rows, or none when the file is read row by row. */
+  constructor(names?: Iterable<string>) {
+    this.#rows = new Set([...names ?? []].filter(Boolean));
+    this.#all = names !== undefined;
   }
 
-  /** The value to write with a row: the item of a named row, nothing while that row is no item yet, or the value itself. */
-  now(name: string | undefined): string | undefined {
-    return name && this.#rows.has(name) ? this.#items.get(name) : name;
+  /** Learn the `id` cell of a row, also when the row is not imported. */
+  see(name: string): void { if (name) this.#rows.add(name); }
+
+  /**
+   * The value to write with a row, or nothing when the relation has to wait.
+   *
+   * A relation waits for a row that is no item yet, and while more rows can
+   * follow, for any unknown name. An existing item also waits with relations to
+   * rows that are items: its parent may still be below it, until that one moves.
+   */
+  now(name: string | undefined, existing: boolean): string | undefined {
+    if (!name) return undefined;
+    if (this.#rows.has(name)) return existing ? undefined : this.#items.get(name);
+    // "none" and "null" clear a field; they name nothing.
+    return this.#all || /^(none|null)$/i.test(name) ? name : undefined;
   }
 
-  /** Whether a name means a row that is no item yet. */
-  #waits(name: string | undefined): boolean {
-    return name !== undefined && this.#rows.has(name) && !this.#items.has(name);
-  }
-
-  /** Remember the item of a row, and those of its relations that could not be written with it. */
-  add(line: number, name: string, item: string, { parent, blocked_by, blockers }: RowLinks): void {
-    const open = { ...(this.#waits(parent) ? { parent } : {}), ...(this.#waits(blocked_by) ? { blocked_by } : {}) };
-    if (Object.keys(open).length || blockers.length) this.#later.push({ line, item, blockers, ...open });
+  /** Remember the item of a row, and those of its relations that were not written with it. A later row of the same item decides about parent and reason. */
+  add(line: number, name: string, item: string, { parent, blocked_by, blockers }: RowLinks, existing: boolean): void {
+    const before = this.#later.get(item), waits = (cell: string | undefined, old: string | undefined) => cell ? this.now(cell, existing) === undefined ? cell : undefined : old;
+    this.#later.set(item, { line, parent: waits(parent, before?.parent), blocked_by: waits(blocked_by, before?.blocked_by), blockers: [...new Set([...before?.blockers ?? [], ...blockers])] });
     if (name && !this.#items.has(name)) this.#items.set(name, item);
   }
 
-  /** The relations that are left, once every row was imported or not. */
-  open(): OpenLinks[] {
-    return this.#later.map(({ line, item, parent, blocked_by, blockers }) => ({
-      line, item, parent: this.now(parent), blockedBy: this.now(blocked_by), blockers: blockers.flatMap((name) => this.now(name) ?? []),
-      missing: [parent, blocked_by, ...blockers].filter((name) => this.#waits(name)) as string[],
-    }));
+  /** The relations that are left for each item, once every row was imported or not. */
+  open(): Array<{ line: number; item: string; links: OpenLink[] }> {
+    const link = (option: OpenLink["option"], name: string): OpenLink => ({ option, name, value: this.#rows.has(name) ? this.#items.get(name) : name });
+    return [...this.#later].map(([item, { line, parent, blocked_by, blockers }]) => ({ line, item, links: [
+      ...(parent ? [link("--parent", parent)] : []), ...(blocked_by ? [link("--blocked-by", blocked_by)] : []), ...blockers.map((name) => link("--dep", name)),
+    ] })).filter(({ links }) => links.length);
   }
 }

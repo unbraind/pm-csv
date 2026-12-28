@@ -15,7 +15,7 @@ import type { LineageField } from "./lineage.ts";
 import { applyEditSession, exportEditSession, EditRefusal } from "./roundtrip.ts";
 import { buildMutationIntent, mutationScopeArguments, matchesMutationScope } from "./mutation-intent.ts";
 import { registerJoinCommands } from "./join-plans.ts";
-import { blockerNames, blockersOf, FileLinks } from "./file-links.ts";
+import { blockerNames, blockersOf, chooseLinks, FileLinks, refusalReason, type OpenLink } from "./file-links.ts";
 import { registerTableSchemaCommands } from "./table-schema.ts";
 import { admitCSV, AdmissionRefusal, admissionPreviewFailure, admissionSettingsChanged, withAdmissionTargetChecks, assertCSVAdmission, findAdmissionFailure, normalizeAdmissionFilter, parseAdmissionOptions, readAdmittedSource, registerAdmissionCommand, requireAdmissionCapability } from "./admission.ts";
 import type { AdmissionOptions, AdmissionTargetChecks } from "./admission.ts";
@@ -1202,6 +1202,8 @@ interface ImportResult {
   previews: Record<string, unknown>[];
   /** Helpful warnings about unknown --map targets or missing source headers. */
   fieldMapWarnings: string[];
+  /** Relations that an imported item did not get, with the reason. */
+  relationsLeftOut: string[];
 }
 
 /** Create the canonical empty receipt shared by every CSV import engine. */
@@ -1215,6 +1217,7 @@ function createImportResult(): ImportResult {
     errors: [],
     previews: [],
     fieldMapWarnings: [],
+    relationsLeftOut: [],
   };
 }
 
@@ -1393,6 +1396,7 @@ function processImportRow(
   links: FileLinks,
 ): void {
   const { get, parsed } = rowFields(headers, row);
+  links.see(get("id"));
 
   if (!parsed.title) {
     const msg = `Row ${lineNo}: skipping — 'title' is empty`;
@@ -1426,17 +1430,17 @@ function processImportRow(
   }
 
   const named = { parent: parsed.parent, blocked_by: parsed.blocked_by, blockers: blockerNames(get("blockers")) };
-  parsed.parent = links.now(named.parent);
-  parsed.blocked_by = links.now(named.blocked_by);
+  parsed.parent = links.now(named.parent, Boolean(existingId));
+  parsed.blocked_by = links.now(named.blocked_by, Boolean(existingId));
   try {
     if (existingId) {
       upsertUpdate(pmRoot, existingId, parsed, opts.source);
-      links.add(lineNo, get("id"), existingId, named);
+      links.add(lineNo, get("id"), existingId, named, true);
       result.updated++;
     } else {
       const newId = upsertCreate(pmRoot, parsed, opts.keyField ? keyValue : undefined, opts.source);
       if (opts.keyField && keyValue && newId) keyIndex.set(normalizeKeyValue(keyValue), newId);
-      links.add(lineNo, get("id"), newId, named);
+      links.add(lineNo, get("id"), newId, named, false);
       result.imported++;
     }
   } catch (err: unknown) {
@@ -1524,37 +1528,53 @@ function prepareInMemoryImport(
 }
 
 /**
- * Write the relations that a row could not have when it was written, because
- * they lead to rows further down. A named row that was not imported is left out
- * with a message. When pm refuses an update, each relation is tried on its own.
+ * Write the relations that waited for other rows.
+ *
+ * A relation that cannot be written is left out and listed in the receipt; the
+ * item stays, and its row is no error. pm can refuse one because of another
+ * that comes later: an item cannot go below its own child before the child has
+ * moved. Refused ones are therefore tried again while one more succeeds.
  */
 function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult): void {
-  for (const { line, item, parent, blockedBy, blockers, missing } of links.open()) {
-    if (missing.length) console.error(`Row ${line}: left out the relation to ${missing.join(", ")}: that row was not imported`);
-    // pm tells the same blocker from two sources apart, so only those that the item does not have are added.
-    const present = blockers.length ? readBlockers(pmRoot, item) : [];
-    const options = [...(parent ? [["--parent", parent]] : []), ...(blockedBy ? [["--blocked-by", blockedBy]] : []),
-      ...[...new Set(blockers)].filter((id) => !present.includes(id) && id !== blockedBy).map((id) => ["--dep", `id=${id},kind=blocked_by,source_kind=csv`])];
-    /** Update the item and return why pm refused it. */
-    const refusal = (some: string[][]): string | undefined => {
-      const { status, stderr } = spawnPm(["--path", pmRoot, "update", item, ...some.flat()], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
-      return status === 0 ? undefined : stderr.trim();
-    };
-    const all = options.length ? refusal(options) : undefined;
-    if (all !== undefined) for (const option of options) {
-      const reason = options.length > 1 ? refusal([option]) : all;
-      if (reason === undefined) continue;
-      const msg = `Row ${line}: item ${item} was imported without ${option.join(" ")} — ${reason}`;
-      console.error(msg);
-      result.errors.push(msg);
+  /** Tell and list a relation that an item did not get. */
+  const leaveOut = (line: number, item: string, { option, name }: OpenLink, reason: string): void => {
+    const text = `Row ${line}: ${item} has no ${{ "--parent": "parent", "--blocked-by": "blocked_by", "--dep": "blocker" }[option]} ${name}: ${reason}`;
+    console.error(text);
+    result.relationsLeftOut.push(text);
+  };
+  let open = links.open().map(({ line, item, links: all }) => {
+    const { write, leftOut } = chooseLinks(all, all.some(({ option, value }) => option === "--dep" && value) ? readBlockers(pmRoot, item) : []);
+    for (const [link, reason] of leftOut) leaveOut(line, item, link, reason);
+    return { line, item, links: write };
+  }).filter(({ links: left }) => left.length);
+  /** Update an item and return why pm refused it. Without an exit status nobody knows what was written. */
+  const refusal = (item: string, some: OpenLink[]): string | undefined => {
+    const update = spawnPm(["--path", pmRoot, "update", item, ...some.flatMap(({ option, value }) => [option, option === "--dep" ? `id=${value},kind=blocked_by,source_kind=csv` : value!])],
+      { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+    return refusalReason(update, () => describePmNullStatus(update, "update"));
+  };
+  for (let before = Infinity; open.length;) {
+    const reasons = new Map<OpenLink, string>();
+    open = open.map((entry) => {
+      if (entry.links.length > 1 && refusal(entry.item, entry.links) === undefined) return { ...entry, links: [] };
+      return { ...entry, links: entry.links.filter((link) => {
+        const reason = refusal(entry.item, [link]);
+        if (reason !== undefined) reasons.set(link, reason);
+        return reason !== undefined;
+      }) };
+    }).filter(({ links: left }) => left.length);
+    if (reasons.size >= before) {
+      for (const { line, item, links: left } of open) for (const link of left) leaveOut(line, item, link, reasons.get(link)!);
+      return;
     }
+    before = reasons.size;
   }
 }
 
-/** The blockers that an item has now. An unreadable item has none, and pm then says what is wrong with it. */
-function readBlockers(pmRoot: string, id: string, spawn: PmSpawn = spawnPm): string[] {
+/** The blockers that an item has now, or nothing when it cannot be read. */
+function readBlockers(pmRoot: string, id: string, spawn: PmSpawn = spawnPm): string[] | undefined {
   const { status, stdout } = spawn(["--path", pmRoot, "get", id, "--json", "--full"], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
-  return status === 0 ? blockersOf((JSON.parse(stdout) as { item: PmItem }).item) : [];
+  return status === 0 ? blockersOf((JSON.parse(stdout) as { item: PmItem }).item) : undefined;
 }
 
 /** Process one complete in-memory row set through the shared mutation core. */
@@ -2301,20 +2321,6 @@ function importSettingsChanged(): CommandError {
   return new CommandError("csv_settings_changed: Settings changed during atomic import. Inspect compensation and preview current settings before retrying.", EXIT_CODE.USAGE, "csv_settings_changed");
 }
 
-/** Read only the `id` cells of a file before it is streamed, because a row can name one further down. */
-async function streamedRowNames(filePath: string, opts: CsvImportOptions): Promise<string[]> {
-  const names: string[] = [];
-  let column: number | undefined;
-  if (opts.dryRun || opts.skipHeaders) return names;
-  await streamCSVFile(filePath, opts.delimiter, opts.encoding ?? "utf-8", (row) => {
-    if (column !== undefined) { if (column >= 0) names.push(row[column]?.trim() ?? ""); return; }
-    if (!row.some((cell) => cell.trim() !== "")) return;
-    const headers = row.map((header) => header.trim().toLowerCase());
-    column = applyFieldMap(headers, resolveImportFieldMap(headers, opts.fieldMap, opts.autoMap ?? false).fieldMap).indexOf("id");
-  });
-  return names;
-}
-
 /**
  * Streaming import: reads the file via a readable stream so large CSV files
  * are never fully loaded into memory. The header row (or positional
@@ -2340,7 +2346,9 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
   // reports its CSV error before any workspace lookup is attempted.
   let keyIndex = new Map<string, string>();
   if (headerResolved && opts.keyField) keyIndex = loadKeyIndex(pmRoot);
-  const links = new FileLinks(await streamedRowNames(filePath, opts));
+  /** Without an `id` column no row can be named, so every value is written with its row. */
+  const linksFor = (): FileLinks => new FileLinks(headers.includes("id") ? undefined : []);
+  let links = linksFor();
 
   await streamCSVFile(filePath, opts.delimiter, opts.encoding ?? "utf-8", (row: string[]) => {
     logicalRowIndex++;
@@ -2353,6 +2361,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
       result.fieldMapWarnings = resolvedHeaders.fieldMapWarnings;
       result.autoMappings = resolvedHeaders.autoMappings;
       headerResolved = true;
+      links = linksFor();
       if (opts.keyField) keyIndex = loadKeyIndex(pmRoot);
       return;
     }
@@ -3167,11 +3176,12 @@ function buildCsvExport(
   for (const item of items) {
     const sourceTag = (item.tags ?? []).find((t) => t.startsWith(SOURCE_TAG_PREFIX));
     if (sourceTag) item.csv_source = decodeKeyTagValue(sourceTag.slice(SOURCE_TAG_PREFIX.length));
-    item.blockers = blockersOf(item).join(",");
   }
 
   const dataRows = items.map((item) =>
     opts.columns.map((col) => {
+      // Not a stored field. A custom field can still store its values under this name and has a column of its own.
+      if (col === "blockers") return blockersOf(item).join(",");
       const prop = opts.columnSource && Object.hasOwn(opts.columnSource, col) ? opts.columnSource[col] : col;
       const val = Object.hasOwn(item, prop) ? (item as unknown as Record<string, unknown>)[prop] : undefined;
       if (val === undefined || val === null) return "";
@@ -3470,6 +3480,7 @@ export default {
           errors: res.errors,
           autoMapped,
           fieldMapWarnings: res.fieldMapWarnings,
+          relationsLeftOut: res.relationsLeftOut,
         };
       },
     } satisfies CommandDefinition;

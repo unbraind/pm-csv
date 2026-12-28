@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { readBlockers } from "../index.ts";
-import { blockersOf } from "../file-links.ts";
+import { blockersOf, chooseLinks, refusalReason, type OpenLink } from "../file-links.ts";
 import { describeTable, importNegotiatedTable } from "../table-schema.ts";
 
 /** Real trackers with the extension; each has its own prefix, so that ids of one mean nothing in the other. */
@@ -29,7 +29,7 @@ async function trackers(t: TestContext, ...names: string[]) {
       pm,
       root,
       run: async (command: string, options: Record<string, unknown>, ...args: string[]) =>
-        (await harness.runCommand({ command, args, pmRoot: root, options })).result as { imported: number; updated: number; errors: string[] },
+        (await harness.runCommand({ command, args, pmRoot: root, options })).result as { imported: number; updated: number; errors: string[]; relationsLeftOut: string[] },
       /** Parent and blockers of every item by the titles. */
       relations: () => {
         const items = pm("list", "--all").items.map(({ id }) => pm("get", id, "--full").item);
@@ -70,16 +70,32 @@ for (const stream of [false, true]) {
   });
 }
 
-test("a relation that cannot be written costs only itself", async (t) => {
+for (const stream of [false, true]) {
+  test(`a relation that ${stream ? "a stream" : "an import"} cannot write costs only itself`, async (t) => {
+    const { file, trackers: [pm] } = await trackers(t, "own");
+    writeFileSync(file, "id,title,parent,blockers,status\n1,one,2,\"4 5\",open\n2,two,1,,open\n3,three,3,,open\n4,four,,,open\n5,five,,,closed\n6,six,,gone,open\n");
+    const { imported, skipped, errors, relationsLeftOut } = await pm!.run("csv import", { status: "open", stream }, file) as Awaited<ReturnType<NonNullable<typeof pm>["run"]>> & { skipped: number };
+    assert.deepEqual([imported, skipped, errors], [5, 1, []]);
+    assert.deepEqual(pm!.relations(), { one: ["", "four", ""], two: ["one", "", ""], three: ["", "", ""], four: ["", "", ""], six: ["", "", ""] });
+    assert.deepEqual(relationsLeftOut.map((line) => line.replace(/own-\w+/, "ID").slice(0, 40)), [
+      "Row 2: ID has no blocker 5: that row was not imported", "Row 2: ID has no parent 2: Hierarchy mutation would create a cycle",
+      'Row 4: ID has no parent 3: Parent item "own', "Row 7: ID has no blocker gone: Dependency",
+    ].map((line) => line.slice(0, 40)));
+    assert.ok(relationsLeftOut.every((line) => !line.includes("\n")));
+  });
+}
+
+test("a repeated import turns a hierarchy around, and the last row of an item decides", async (t) => {
   const { file, trackers: [pm] } = await trackers(t, "own");
-  writeFileSync(file, "id,title,parent,blockers,status\n1,one,2,\"4 5\",open\n2,two,1,,open\n3,three,3,,open\n4,four,,,open\n5,five,,,closed\n6,six,,gone,open\n");
-  const said: string[] = [];
-  t.mock.method(console, "error", (line: string) => { said.push(line); });
-  await assert.rejects(pm!.run("csv import", { status: "open" }, file), /3 row error\(s\): imported 5, updated 0, skipped 1/);
-  assert.deepEqual(pm!.relations(), { one: ["", "four", ""], two: ["one", "", ""], three: ["", "", ""], four: ["", "", ""], six: ["", "", ""] });
-  const rows = said.filter((line) => line.startsWith("Row")).map((line) => line.split("\n")[0]!);
-  assert.equal(rows[0], "Row 2: left out the relation to 5: that row was not imported");
-  assert.deepEqual(rows.slice(1).map((line) => /^Row (\d): item own-\w+ was imported without (--\w+)/.exec(line)?.slice(1).join(" ")), ["2 --parent", "4 --parent", "7 --dep"]);
+  writeFileSync(file, "id,title,parent\nA,a,B\nB,b,\nC,c,\n");
+  await pm!.run("csv import", { key: "id" }, file);
+  assert.deepEqual(pm!.relations(), { a: ["b", "", ""], b: ["", "", ""], c: ["", "", ""] });
+  writeFileSync(file, "id,title,parent\nB,b,A\nA,a,C\nC,c,\n");
+  assert.deepEqual([(await pm!.run("csv import", { key: "id" }, file)).relationsLeftOut, pm!.relations()], [[], { a: ["c", "", ""], b: ["a", "", ""], c: ["", "", ""] }]);
+  // Two rows of one new item: the parent of the first waits for a row further down, the last one names another.
+  writeFileSync(file, "id,key,title,parent,blocked_by\n1,k,First,2,2\n2,p,Parent,,\n3,q,Other,,\n4,k,Last,3,\n");
+  await pm!.run("csv import", { key: "key" }, file);
+  assert.deepEqual(pm!.relations()["Last"], ["Other", "Parent", "Parent"]);
 });
 
 test("a keyed import adds only the blockers that an item lacks, and the last row of a key counts", async (t) => {
@@ -104,8 +120,23 @@ test("a saved schema keeps the columns that link rows", async (t) => {
   assert.deepEqual(pm!.relations(), { first: ["", "second", ""], second: ["", "", ""] });
 });
 
-test("only blockers with an id count, each one once, and an item that cannot be read has none", () => {
-  assert.deepEqual(readBlockers("", "x-1", () => ({ status: 3, stdout: "", stderr: "not found", output: [], pid: 0, signal: null })), []);
+test("only blockers that an item lacks are written, and none when it cannot be read", () => {
+  const link = (option: OpenLink["option"], value?: string): OpenLink => ({ option, name: "n", value });
+  const parent = link("--parent", "x-1"), reason = link("--blocked-by", "x-2"), [same, there, fresh, gone] = ["x-2", "x-3", "x-4", undefined].map((value) => link("--dep", value));
+  assert.deepEqual(chooseLinks([parent, reason, same!, there!, fresh!, gone!], ["x-3"]), { write: [parent, reason, fresh], leftOut: [[gone, "that row was not imported"]] });
+  assert.deepEqual(chooseLinks([parent, fresh!], undefined), { write: [parent], leftOut: [[fresh, "the item could not be read"]] });
+});
+
+test("a reason is one line, whatever pm answers", () => {
+  const reason = (status: number | null, stderr = "") => refusalReason({ status, stderr }, () => "pm update was ended");
+  assert.equal(reason(0), undefined);
+  assert.equal(reason(null), "pm update was ended; it may be there already");
+  assert.equal(reason(2, "Error: Command failed\n\nWhat happened:\n  An item cannot be its own parent.\n\nWhy:\n  x\n"), "An item cannot be its own parent.");
+  assert.equal(reason(134, "Error: out of memory\n at x\n"), "out of memory");
+});
+
+test("only blockers with an id count, each one once, and an item that cannot be read is no item without blockers", () => {
+  assert.equal(readBlockers("", "x-1", () => ({ status: 3, stdout: "", stderr: "not found", output: [], pid: 0, signal: null })), undefined);
   assert.deepEqual(blockersOf({ dependencies: null }), []);
   assert.deepEqual(blockersOf({ dependencies: [{ id: "x-1", kind: "blocked_by" }, { id: "x-1", kind: "blocked_by" }, { id: "x-3", kind: "related" }, { kind: "blocked_by" }, { id: "x-2", kind: "blocked_by" }] }), ["x-1", "x-2"]);
 });

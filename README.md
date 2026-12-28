@@ -426,9 +426,9 @@ that waits for its child: relations to rows further down are written when all ro
 imported. When two rows have one `id`, it means the first. Any other value means an item
 of the tracker, or for `blocked_by` a reason in words.
 
-A relation to a row that was not imported, for example because of a filter, is left out
-with a message. When pm refuses a relation, for example for a circle of parents, the item
-stays and the row is reported as an error.
+A relation that cannot be written costs only itself: the item stays, and the receipt names
+the relation and the reason in `relationsLeftOut`. Examples are a row that a filter left
+out, a blocker that neither the file nor the tracker has, and a circle of parents.
 
 `--atomic` does not link rows of the file and does not read `blockers`. Use
 [`pm csv join`](#cross-table-reference-joins) for that.
