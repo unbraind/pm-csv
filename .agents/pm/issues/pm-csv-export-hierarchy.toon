@@ -1,0 +1,30 @@
+id: pm-csv-export-hierarchy
+title: An exported hierarchy cannot be imported into another tracker
+description: "A row with a parent failed to import into another tracker, because the parent has a new id there: the item was missing. Blockers that are dependencies were not in the file at all."
+type: Issue
+status: closed
+priority: 1
+tags[3]: export,import,relations
+created_at: "2026-12-28T12:07:01.107Z"
+updated_at: "2026-12-28T12:42:48.464Z"
+closed_at: "2026-12-28T12:22:01.349Z"
+completed_at: "2026-12-28T12:22:01.349Z"
+author: claude-orchestrator
+estimated_minutes: 150
+acceptance_criteria: "A file keeps its hierarchy and all blockers in a new tracker, in any order of rows; keys of other tools work; a repeated import changes nothing; an unchanged round trip in the same tracker changes nothing; an unknown blocker costs only itself"
+repro_steps: "Create a child below a parent, run pm csv export, and import the file into a new tracker: the row of the child fails with an unknown parent."
+resolution: "The id column names a row; parent, blocked_by and the new column blockers can point to it, and rows are imported after the ones that they name"
+expected_result: "Every row arrives with its relations in a new tracker, and unchanged round trips change nothing"
+actual_result: "Five of five items arrive where four rows gave three before; six new tests, 50 random round-trip sequences and 111 neighbouring tests pass"
+comments[1]{created_at,author,text}:
+  "2026-12-28T12:42:48.463Z",claude-orchestrator,"Review of pull request 386: rows are no longer sorted. Every row is written first, and relations to rows further down follow in a second step, so circles and streams work and the last row of a key still counts."
+files[3]{path,scope,note}:
+  file-links.ts,project,order and relations of rows
+  index.ts,project,"blockers column, two import paths"
+  test/file-links.test.ts,project,"six tests, four with real trackers"
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/file-links.test.ts,project,codex,"2026-12-28T12:07:10.212Z",local_mutation,feat/export-relations
+docs[1]{path,scope,note}:
+  README.md,project,Hierarchy and blockers
+close_reason: A file keeps its hierarchy and all blockers
+body: "Found in a round trip through a new project. The README promised a lossless round trip for the parent. pm itself stores a blocker twice when create and update set it (pm-cli#1928), so the import names its own source."

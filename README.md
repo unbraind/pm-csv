@@ -311,7 +311,7 @@ pm csv export --excel --output for-excel.csv
 | `--excel` | boolean | false | Excel-friendly output: CRLF line endings **and** a UTF-8 BOM prefix |
 
 **Export columns (fixed order):**
-`id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description`
+`id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers`
 
 #### Custom-field discovery (`--all-fields`)
 
@@ -400,14 +400,41 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 | `tags` | Comma-separated tags | Quote the field if tags contain commas |
 | `deadline` | Deadline | ISO 8601, e.g. `2026-05-30` (legacy `due_date` header accepted) |
 | `body` | Long text of the item | Supports multiline when quoted |
-| `parent` | Parent item id | Maps to `pm create --parent` |
+| `id` | Name of the row | Not stored. The relations of other rows can use it, see below |
+| `parent` | Parent: an item id, or the `id` of a row | Maps to `pm create --parent` |
 | `assignee` | Assignee | Maps to `pm create --assignee` |
 | `sprint` | Sprint identifier | Maps to `pm create --sprint` |
 | `release` | Release identifier | Maps to `pm create --release` |
-| `blocked_by` | Blocked-by item id or reason | Maps to `pm create --blocked-by` (legacy `blocked-by` header accepted) |
+| `blocked_by` | Blocked-by item id or reason, or the `id` of a row | Maps to `pm create --blocked-by` (legacy `blocked-by` header accepted) |
+| `blockers` | All blockers: item ids or `id` cells of rows, separated by commas or spaces | Adds a `blocked_by` dependency for each one that the item does not have yet |
 | `description` | Short description | Supports multiline when quoted. A cell with only `-` counts as empty. A file without a header row (`--skip-headers`) has no description; its order of columns is fixed |
 
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
+
+### Hierarchy and blockers
+
+A `parent`, `blocked_by` or `blockers` cell that holds the `id` of a row in the file means
+that row. So an export keeps its hierarchy and its blockers in another tracker, where
+every item gets a new id. A table of another tool can use its own keys:
+
+```sh
+pm csv import issues.csv --map "Issue key=id,Parent key=parent,Blocked by=blockers"
+```
+
+The order of the rows does not matter, and rows can name each other, for example a parent
+that waits for its child: relations to rows further down are written when all rows are
+imported. When two rows have one `id`, it means the first. Any other value means an item
+of the tracker, or for `blocked_by` a reason in words.
+
+A relation that cannot be written costs only itself: the item stays, and the receipt names
+the relation and the reason in `relationsLeftOut`. Examples are a row that a filter left
+out, a blocker that neither the file nor the tracker has, and a circle of parents.
+
+`--atomic` does not link rows of the file and does not read `blockers`. Use
+[`pm csv join`](#cross-table-reference-joins) for that.
+
+An export writes the ids of all blockers into `blockers`. Other kinds of relations are
+not exported.
 
 ### Status mapping
 
@@ -431,8 +458,8 @@ Exports use the same CSV format and can be re-imported. An extra read-only
 ignored on import.
 
 ```csv
-id,title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,csv_source,created_at,updated_at,description
-pm-abc123,Add login page,Feature,open,2,"auth,ui",2026-05-30,Landing page,,alice,Sprint-12,v1.0,,jira-export,2026-05-01T10:00:00Z,2026-05-09T12:00:00Z,Let people sign in
+id,title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,csv_source,created_at,updated_at,description,blockers
+pm-abc123,Add login page,Feature,open,2,"auth,ui",2026-05-30,Landing page,,alice,Sprint-12,v1.0,,jira-export,2026-05-01T10:00:00Z,2026-05-09T12:00:00Z,Let people sign in,
 ```
 
 ---
@@ -503,7 +530,7 @@ pm csv export --columns id,title,status --output todos.csv
 pm csv-export export --columns title,priority      # native export pipeline
 ```
 
-Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description.
+Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers.
 
 ## License
 
