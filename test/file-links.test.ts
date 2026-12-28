@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { readBlockers } from "../index.ts";
-import { blockersOf, chooseLinks, refusalReason, type OpenLink } from "../file-links.ts";
+import { blockersOf, chooseLinks, FileLinks, refusalReason, type OpenLink } from "../file-links.ts";
 import { describeTable, importNegotiatedTable } from "../table-schema.ts";
 
 /** Real trackers with the extension; each has its own prefix, so that ids of one mean nothing in the other. */
@@ -120,11 +120,34 @@ test("a saved schema keeps the columns that link rows", async (t) => {
   assert.deepEqual(pm!.relations(), { first: ["", "second", ""], second: ["", "", ""] });
 });
 
+test("two rows of one item: the last one decides, both block, and each relation knows its row", () => {
+  const links = new FileLinks();
+  for (const name of ["b", "c", "none"]) links.see(name);
+  links.add(2, "b", "x-b", { blockers: [] }, false);
+  links.add(3, "", "x-1", { parent: "p", blocked_by: "b", blockers: ["gone"] }, true);
+  links.add(4, "", "x-1", { blocked_by: "the customer", blockers: ["gone"] }, true);
+  links.add(5, "c", "x-c", { blockers: [] }, false);
+  links.add(6, "", "x-1", { parent: "c", blocked_by: "c", blockers: [] }, true);
+  links.add(7, "", "x-2", { parent: "none", blockers: [] }, true);
+  links.add(8, "none", "x-none", { blockers: [] }, false);
+  assert.deepEqual(links.open(), [
+    { item: "x-1", links: [{ line: 3, option: "--dep", name: "b", value: "x-b" }, { line: 3, option: "--dep", name: "gone", value: "gone" }, { line: 6, option: "--parent", name: "c", value: "x-c" }, { line: 6, option: "--blocked-by", name: "c", value: "x-c" }] },
+    { item: "x-2", links: [{ line: 7, option: "--parent", name: "none", value: "x-none" }] },
+  ], "a row without relations is not kept");
+});
+
+test("a stream goes on after a value that no command can take", async (t) => {
+  const { file, trackers: [pm] } = await trackers(t, "own");
+  writeFileSync(file, "id,title,parent,blocked_by\n1,one,,a\0b\n2,two,1,\n");
+  const { imported, relationsLeftOut } = await pm!.run("csv import", { stream: true }, file);
+  assert.deepEqual([imported, relationsLeftOut.map((line) => line.replace(/own-\w+/, "ID").slice(0, 32)), pm!.relations()], [2, ["Row 2: ID has no blocked_by a\\0b:"], { one: ["", "", ""], two: ["one", "", ""] }]);
+});
+
 test("only blockers that an item lacks are written, and none when it cannot be read", () => {
-  const link = (option: OpenLink["option"], value?: string): OpenLink => ({ option, name: "n", value });
+  const link = (option: OpenLink["option"], value?: string): OpenLink => ({ line: 1, option, name: "n", value });
   const parent = link("--parent", "x-1"), reason = link("--blocked-by", "x-2"), [same, there, fresh, gone] = ["x-2", "x-3", "x-4", undefined].map((value) => link("--dep", value));
   assert.deepEqual(chooseLinks([parent, reason, same!, there!, fresh!, gone!], ["x-3"]), { write: [parent, reason, fresh], leftOut: [[gone, "that row was not imported"]] });
-  assert.deepEqual(chooseLinks([parent, fresh!], undefined), { write: [parent], leftOut: [[fresh, "the item could not be read"]] });
+  assert.deepEqual(chooseLinks([parent, reason, same!, fresh!], undefined), { write: [parent, reason], leftOut: [[fresh, "the item could not be read"]] });
 });
 
 test("a reason is one line, whatever pm answers", () => {

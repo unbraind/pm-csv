@@ -1537,21 +1537,24 @@ function prepareInMemoryImport(
  */
 function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult): void {
   /** Tell and list a relation that an item did not get. */
-  const leaveOut = (line: number, item: string, { option, name }: OpenLink, reason: string): void => {
-    const text = `Row ${line}: ${item} has no ${{ "--parent": "parent", "--blocked-by": "blocked_by", "--dep": "blocker" }[option]} ${name}: ${reason}`;
+  const leaveOut = (item: string, { line, option, name }: OpenLink, reason: string): void => {
+    const text = `Row ${line}: ${item} has no ${{ "--parent": "parent", "--blocked-by": "blocked_by", "--dep": "blocker" }[option]} ${name}: ${reason}`.replaceAll("\0", "\\0");
     console.error(text);
     result.relationsLeftOut.push(text);
   };
-  let open = links.open().map(({ line, item, links: all }) => {
+  let open = links.open().map(({ item, links: all }) => {
     const { write, leftOut } = chooseLinks(all, all.some(({ option, value }) => option === "--dep" && value) ? readBlockers(pmRoot, item) : []);
-    for (const [link, reason] of leftOut) leaveOut(line, item, link, reason);
-    return { line, item, links: write };
+    for (const [link, reason] of leftOut) leaveOut(item, link, reason);
+    return { item, links: write };
   }).filter(({ links: left }) => left.length);
   /** Update an item and return why pm refused it. Without an exit status nobody knows what was written. */
   const refusal = (item: string, some: OpenLink[]): string | undefined => {
-    const update = spawnPm(["--path", pmRoot, "update", item, ...some.flatMap(({ option, value }) => [option, option === "--dep" ? `id=${value},kind=blocked_by,source_kind=csv` : value!])],
-      { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
-    return refusalReason(update, () => describePmNullStatus(update, "update"));
+    const values = some.flatMap(({ option, value }) => [option, option === "--dep" ? `id=${value},kind=blocked_by,source_kind=csv` : value!]);
+    // A value with a NUL byte can be no argument, and the call throws.
+    try {
+      const update = spawnPm(["--path", pmRoot, "update", item, ...values], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+      return refusalReason(update, () => describePmNullStatus(update, "update"));
+    } catch (error) { return (error as Error).message; }
   };
   for (let before = Infinity; open.length;) {
     const reasons = new Map<OpenLink, string>();
@@ -1564,7 +1567,7 @@ function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult):
       }) };
     }).filter(({ links: left }) => left.length);
     if (reasons.size >= before) {
-      for (const { line, item, links: left } of open) for (const link of left) leaveOut(line, item, link, reasons.get(link)!);
+      for (const { item, links: left } of open) for (const link of left) leaveOut(item, link, reasons.get(link)!);
       return;
     }
     before = reasons.size;

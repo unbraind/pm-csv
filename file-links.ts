@@ -22,13 +22,18 @@ export interface RowLinks {
 
 /** One relation to write after the rows: the pm option and its value. */
 export interface OpenLink {
+  /** The row that names it. */
+  line: number;
   option: "--parent" | "--blocked-by" | "--dep";
   /** The name in the file and the value that it stands for; none when that row did not become an item. */
   name: string;
   value?: string;
 }
 
-/** The names in a `blockers` cell. */
+/** A relation that waits. A later row of the same item replaced its reason: then it still blocks if it names a row. */
+type WaitingLink = Omit<OpenLink, "value"> & { replaced?: true };
+
+/** The names in a `blockers` cell, each one once and in their order. */
 export const blockerNames = (cell: string): string[] => [...new Set(cell.split(/[,;|\s]+/).filter(Boolean))];
 
 /** The ids of all items that block an item. */
@@ -64,8 +69,9 @@ export function chooseLinks(links: readonly OpenLink[], present: readonly string
   for (const link of links) {
     if (link.value === undefined) leftOut.push([link, "that row was not imported"]);
     else if (link.option !== "--dep") write.push(link);
+    else if (link.value === reason) continue;
     else if (!present) leftOut.push([link, "the item could not be read"]);
-    else if (!present.includes(link.value) && link.value !== reason) write.push(link);
+    else if (!present.includes(link.value)) write.push(link);
   }
   return { write, leftOut };
 }
@@ -77,7 +83,7 @@ export class FileLinks {
   readonly #all: boolean;
   readonly #items = new Map<string, string>();
   /** By item, because two rows of one key are one item. */
-  readonly #later = new Map<string, RowLinks & { line: number }>();
+  readonly #later = new Map<string, WaitingLink[]>();
 
   /** @param names - The `id` cells of all rows, or none when the file is read row by row. */
   constructor(names?: Iterable<string>) {
@@ -98,22 +104,31 @@ export class FileLinks {
   now(name: string | undefined, existing: boolean): string | undefined {
     if (!name) return undefined;
     if (this.#rows.has(name)) return existing ? undefined : this.#items.get(name);
-    // "none" and "null" clear a field; they name nothing.
-    return this.#all || /^(none|null)$/i.test(name) ? name : undefined;
+    return this.#all ? name : undefined;
   }
 
   /** Remember the item of a row, and those of its relations that were not written with it. A later row of the same item decides about parent and reason. */
   add(line: number, name: string, item: string, { parent, blocked_by, blockers }: RowLinks, existing: boolean): void {
-    const before = this.#later.get(item), waits = (cell: string | undefined, old: string | undefined) => cell ? this.now(cell, existing) === undefined ? cell : undefined : old;
-    this.#later.set(item, { line, parent: waits(parent, before?.parent), blocked_by: waits(blocked_by, before?.blocked_by), blockers: [...new Set([...before?.blockers ?? [], ...blockers])] });
+    const waits = (cell: string | undefined) => cell !== undefined && this.now(cell, existing) === undefined;
+    const links = (this.#later.get(item) ?? []).filter(({ option }) => !parent || option !== "--parent")
+      .map((link): WaitingLink => blocked_by && link.option === "--blocked-by" ? { ...link, option: "--dep", replaced: true } : link);
+    if (waits(parent)) links.push({ line, option: "--parent", name: parent! });
+    if (waits(blocked_by)) links.push({ line, option: "--blocked-by", name: blocked_by! });
+    links.push(...blockers.map((blocker): WaitingLink => ({ line, option: "--dep", name: blocker })));
+    if (links.length) this.#later.set(item, links); else this.#later.delete(item);
     if (name && !this.#items.has(name)) this.#items.set(name, item);
   }
 
   /** The relations that are left for each item, once every row was imported or not. */
-  open(): Array<{ line: number; item: string; links: OpenLink[] }> {
-    const link = (option: OpenLink["option"], name: string): OpenLink => ({ option, name, value: this.#rows.has(name) ? this.#items.get(name) : name });
-    return [...this.#later].map(([item, { line, parent, blocked_by, blockers }]) => ({ line, item, links: [
-      ...(parent ? [link("--parent", parent)] : []), ...(blocked_by ? [link("--blocked-by", blocked_by)] : []), ...blockers.map((name) => link("--dep", name)),
-    ] })).filter(({ links }) => links.length);
+  open(): Array<{ item: string; links: OpenLink[] }> {
+    return [...this.#later].map(([item, waiting]) => {
+      const links = new Map<string, OpenLink>();
+      for (const { line, option, name, replaced } of waiting) {
+        if (replaced && !this.#rows.has(name)) continue;
+        const value = this.#rows.has(name) ? this.#items.get(name) : name;
+        if (!links.has(`${option} ${name}`)) links.set(`${option} ${name}`, { line, option, name, value });
+      }
+      return { item, links: [...links.values()] };
+    });
   }
 }
