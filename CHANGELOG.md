@@ -10,6 +10,16 @@
 
 - An exported hierarchy cannot be imported into another tracker ([pm-csv-export-hierarchy](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-export-hierarchy.toon))
 
+### Other
+
+- Keep published dependency updates in the generated changelog ([pm-csv-zy74](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/chores/pm-csv-zy74.toon)) (recorded late, declared release v2026.11.24)
+- Use the unbrained commit identity ([pm-csv-identity-unbrained](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/chores/pm-csv-identity-unbrained.toon)) (recorded late, declared release v2026.11.20)
+- Verify the pm-github 2026.11.15 caller pins and review concerns ([pm-csv-pmgh-pin-1115](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/tasks/pm-csv-pmgh-pin-1115.toon)) (recorded late, declared release v2026.11.16)
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#387](https://github.com/unbraind/pm-csv/pull/387))
+
 ## 2026.12.28 - 2026-12-28
 
 ### Fixed

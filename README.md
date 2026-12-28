@@ -14,10 +14,10 @@ pm CLI/SDK, pm-ops and pm-changelog versions in `package.json`, verified against
 ## Installation
 
 ```bash
-pm install npm:pm-csv --global
+pm package install npm:pm-csv --global
 ```
 
-> The `npm:` prefix is required. A bare `pm install pm-csv` resolves only a local
+> The `npm:` prefix is required. A bare `pm package install pm-csv` resolves only a local
 > directory or a bundled alias, never the registry, and a
 > `github.com/unbraind/pm-csv` source cannot work either — pm copies a GitHub
 > source as-is without building it, and this repository does not commit `dist/`.
@@ -25,7 +25,7 @@ pm install npm:pm-csv --global
 Or install per-project:
 
 ```bash
-pm install npm:pm-csv --project
+pm package install npm:pm-csv --project
 ```
 
 ---

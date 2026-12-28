@@ -2,11 +2,11 @@ id: pm-csv-sdk-host-1123
 title: Adopt pm-cli 2026.11.23 host-aligned SDK behaviour
 description: "Resume the existing SDK migration branch and certify the current published toolchain. Companion item: pm-cli-website-spus."
 type: Chore
-status: in_progress
+status: open
 priority: 2
 tags: []
 created_at: "2026-11-23T19:44:23.940Z"
-updated_at: "2026-11-23T21:45:51.840Z"
+updated_at: "2026-12-28T19:44:08.442Z"
 author: codex-agent
 acceptance_criteria: Classify host-alignment failures and preserve refusal and guard coverage; use transaction-owned finalization for applicable importer batches and prove rollback; run unchanged package gates and record upstream blockers.
 comments[5]{created_at,author,text}:
