@@ -236,7 +236,7 @@ pm csv import tasks.csv --type Feature --priority 1 # AND: Feature *and* priorit
 
 **Required column:** `title`
 
-**Optional columns:** `type`, `status`, `priority`, `tags`, `deadline`, `body`, `parent`, `assignee`, `sprint`, `release`, `blocked_by`, `description`
+**Optional columns:** `type`, `status`, `priority`, `tags`, `deadline`, `body`, `parent`, `assignee`, `sprint`, `release`, `blocked_by`, `description`, `close_reason`, `completed_at`
 
 ---
 
@@ -311,7 +311,7 @@ pm csv export --excel --output for-excel.csv
 | `--excel` | boolean | false | Excel-friendly output: CRLF line endings **and** a UTF-8 BOM prefix |
 
 **Export columns (fixed order):**
-`id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers`
+`id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers, close_reason, completed_at`
 
 #### Custom-field discovery (`--all-fields`)
 
@@ -407,7 +407,9 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 | `release` | Release identifier | Maps to `pm create --release` |
 | `blocked_by` | Blocked-by item id or reason, or the `id` of a row | Maps to `pm create --blocked-by` (legacy `blocked-by` header accepted) |
 | `blockers` | All blockers: item ids or `id` cells of rows, separated by commas or spaces | Adds a `blocked_by` dependency for each one that the item does not have yet |
-| `description` | Short description | Supports multiline when quoted. A cell with only `-` counts as empty. A file without a header row (`--skip-headers`) has no description; its order of columns is fixed |
+| `description` | Short description | Supports multiline when quoted. A cell with only `-` counts as empty. A file without a header row (`--skip-headers`) has no description, reason or day of completion; its order of columns is fixed |
+| `close_reason` | Why the item ended | Read for `closed` and `canceled` rows, and for rows without a status whose item ended. Without it, a new closed item says that it was imported |
+| `completed_at` | Day on which the work ended | A date like `2026-05-30` or an ISO time, read for closed items: a canceled item was not completed. A row with another text is refused before anything is written. The export names the day of closing for items that have no day of completion |
 
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
 
@@ -458,8 +460,8 @@ Exports use the same CSV format and can be re-imported. An extra read-only
 ignored on import.
 
 ```csv
-id,title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,csv_source,created_at,updated_at,description,blockers
-pm-abc123,Add login page,Feature,open,2,"auth,ui",2026-05-30,Landing page,,alice,Sprint-12,v1.0,,jira-export,2026-05-01T10:00:00Z,2026-05-09T12:00:00Z,Let people sign in,
+id,title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blocked_by,csv_source,created_at,updated_at,description,blockers,close_reason,completed_at
+pm-abc123,Add login page,Feature,open,2,"auth,ui",2026-05-30,Landing page,,alice,Sprint-12,v1.0,,jira-export,2026-05-01T10:00:00Z,2026-05-09T12:00:00Z,Let people sign in,,,
 ```
 
 ---
@@ -530,7 +532,7 @@ pm csv export --columns id,title,status --output todos.csv
 pm csv-export export --columns title,priority      # native export pipeline
 ```
 
-Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers.
+Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers, close_reason, completed_at, blockers.
 
 ## License
 

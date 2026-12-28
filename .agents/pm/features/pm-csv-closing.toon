@@ -1,0 +1,28 @@
+id: pm-csv-closing
+title: Export and import why and when an item was closed
+description: "A table says that an item is closed, but not why and when. After an import into another tracker, every closed item says that it was imported, on the day of the import. A changelog made from that tracker names the wrong days."
+type: Feature
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-28T18:00:44.608Z"
+updated_at: "2026-12-28T18:37:21.189Z"
+closed_at: "2026-12-28T18:25:53.891Z"
+completed_at: "2026-12-28T18:25:53.891Z"
+author: claude-orchestrator
+estimated_minutes: 120
+acceptance_criteria: "The columns close_reason and completed_at survive an export and an import into another tracker, for closed and canceled items, with and without a transaction; a keyed import changes them and leaves them alone when the cells are empty; a wrong date refuses the row before anything is written; files without a header row keep their twelve columns"
+resolution: "The export has the columns close_reason and completed_at. The import writes the reason to closed and canceled items and the day to closed ones, because a canceled item was not completed. A date that pm cannot read refuses the row before anything is written. A transactional import with finished rows can also be repeated: closing an item takes its assignee and blocker away, and the comparison now knows that."
+expected_result: Reason and day survive the way into another tracker.
+actual_result: Both trackers name the same reason and day for closed and canceled items (test/closing.test.ts); the replay matrix has finished rows (test/native-replay.test.ts).
+files[4]{path,scope}:
+  closing.ts,project
+  index.ts,project
+  test/closing.test.ts,project
+  test/native-replay.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/closing.test.ts,project,240,claude-orchestrator,"2026-12-28T18:00:56.228Z",local_mutation,feat/closing-evidence
+docs[1]{path,scope}:
+  README.md,project
+close_reason: "A table carries why and when an item was closed, and the import writes both"
+body: Found by a round trip between two projects on 2026-12-28 (pm-csv 2026.12.28).

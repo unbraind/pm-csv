@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Export and import why and when an item was closed ([pm-csv-closing](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/features/pm-csv-closing.toon))
+
 ### Fixed
 
 - An exported hierarchy cannot be imported into another tracker ([pm-csv-export-hierarchy](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-export-hierarchy.toon))

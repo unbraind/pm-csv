@@ -113,6 +113,7 @@ test("edge helper contracts cover alternate encodings, null receipts, and empty 
       rowsWithUnknownStatus: 0,
       rowsWithNonIntegerPriority: 0,
       rowsWithOutOfRangePriority: 0,
+      rowsWithUnreadableCompletedAt: 0,
       autoMappings: [],
       fieldMapWarnings: [],
       issues: [],

@@ -92,7 +92,7 @@ test("seeded admission/import/export sequences compare SDK state to a native ref
         await focus(ambient[1], {}, { pmRoot: root });
         const parent = slot % 2 ? ambient[0] : "", blocked = slot % 2 ? "" : ambient[1];
         const raw = { title: ` Model ${slot} `, type: "Task", status: custom, priority: String(slot), tags: "Alpha,Beta",
-          deadline: "2027-01-02", body: `\n Body ${slot} \r\n tail \n`, parent, assignee: " User ", sprint: " Sprint ", release: " Release ", blocked_by: blocked, description: `\n Short ${slot} \r\n text \n` };
+          deadline: "2027-01-02", body: `\n Body ${slot} \r\n tail \n`, parent, assignee: " User ", sprint: " Sprint ", release: " Release ", blocked_by: blocked, description: `\n Short ${slot} \r\n text \n`, close_reason: "", completed_at: "" };
         const row = IMPORT_COLUMNS.map(key => raw[key]);
         writeFileSync(file, serializeCSV([[...IMPORT_COLUMNS], row], { delimiter: ",", eol: "\r\n" }));
         const options: CsvImportOptions = { delimiter: ",", fieldMap: {}, dryRun: false, atomic: true, admission: {}, commitTransaction: opts => commitWorkspaceTransaction({ ...opts, pmRoot: root }) };
