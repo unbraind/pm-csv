@@ -140,7 +140,7 @@ test("a stream goes on after a value that no command can take", async (t) => {
   const { file, trackers: [pm] } = await trackers(t, "own");
   writeFileSync(file, "id,title,parent,blocked_by\n1,one,,a\0b\n2,two,1,\n");
   const { imported, relationsLeftOut } = await pm!.run("csv import", { stream: true }, file);
-  assert.deepEqual([imported, relationsLeftOut.map((line) => line.replace(/own-\w+/, "ID").slice(0, 32)), pm!.relations()], [2, ["Row 2: ID has no blocked_by a\\0b:"], { one: ["", "", ""], two: ["one", "", ""] }]);
+  assert.deepEqual([imported, relationsLeftOut.map((line) => line.replace(/own-\w+/, "ID").slice(0, 33)), pm!.relations()], [2, ["Row 2: ID has no blocked_by a\\0b:"], { one: ["", "", ""], two: ["one", "", ""] }]);
 });
 
 test("only blockers that an item lacks are written, and none when it cannot be read", () => {
