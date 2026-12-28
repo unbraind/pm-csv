@@ -77,10 +77,10 @@ for (const stream of [false, true]) {
     const { imported, skipped, errors, relationsLeftOut } = await pm!.run("csv import", { status: "open", stream }, file) as Awaited<ReturnType<NonNullable<typeof pm>["run"]>> & { skipped: number };
     assert.deepEqual([imported, skipped, errors], [5, 1, []]);
     assert.deepEqual(pm!.relations(), { one: ["", "four", ""], two: ["one", "", ""], three: ["", "", ""], four: ["", "", ""], six: ["", "", ""] });
-    assert.deepEqual(relationsLeftOut.map((line) => line.replace(/own-\w+/, "ID").slice(0, 40)), [
-      "Row 2: ID has no blocker 5: that row was not imported", "Row 2: ID has no parent 2: Hierarchy mutation would create a cycle",
-      'Row 4: ID has no parent 3: Parent item "own', "Row 7: ID has no blocker gone: Dependency",
-    ].map((line) => line.slice(0, 40)));
+    assert.deepEqual(relationsLeftOut.map((line) => line.replace(/ of own-\w+ /, " ").replace(/"own-\w+"/, "ID").slice(0, 60)), [
+      "Row 2: blocker 5 was not written: that row was not imported", "Row 2: parent 2 was not written: Hierarchy mutation would create",
+      "Row 4: parent 3 was not written: Parent item ID cannot be th", "Row 7: blocker gone was not written: Dependency target not fo",
+    ].map((line) => line.slice(0, 60)));
     assert.ok(relationsLeftOut.every((line) => !line.includes("\n")));
   });
 }
@@ -140,7 +140,7 @@ test("a stream goes on after a value that no command can take", async (t) => {
   const { file, trackers: [pm] } = await trackers(t, "own");
   writeFileSync(file, "id,title,parent,blocked_by\n1,one,,a\0b\n2,two,1,\n");
   const { imported, relationsLeftOut } = await pm!.run("csv import", { stream: true }, file);
-  assert.deepEqual([imported, relationsLeftOut.map((line) => line.replace(/own-\w+/, "ID").slice(0, 33)), pm!.relations()], [2, ["Row 2: ID has no blocked_by a\\0b:"], { one: ["", "", ""], two: ["one", "", ""] }]);
+  assert.deepEqual([imported, relationsLeftOut.map((line) => line.replace(/ of own-\w+ /, " ").slice(0, 38)), pm!.relations()], [2, ["Row 2: blocked_by a\\0b was not written"], { one: ["", "", ""], two: ["one", "", ""] }]);
 });
 
 test("only blockers that an item lacks are written, and none when it cannot be read", () => {

@@ -1202,7 +1202,7 @@ interface ImportResult {
   previews: Record<string, unknown>[];
   /** Helpful warnings about unknown --map targets or missing source headers. */
   fieldMapWarnings: string[];
-  /** Relations that an imported item did not get, with the reason. */
+  /** Relations that the import did not write, with the reason. */
   relationsLeftOut: string[];
 }
 
@@ -1536,9 +1536,9 @@ function prepareInMemoryImport(
  * moved. Refused ones are therefore tried again while one more succeeds.
  */
 function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult): void {
-  /** Tell and list a relation that an item did not get. */
+  /** Tell and list a relation that this import did not write. */
   const leaveOut = (item: string, { line, option, name }: OpenLink, reason: string): void => {
-    const text = `Row ${line}: ${item} has no ${{ "--parent": "parent", "--blocked-by": "blocked_by", "--dep": "blocker" }[option]} ${name}: ${reason}`.replaceAll("\0", "\\0");
+    const text = `Row ${line}: ${{ "--parent": "parent", "--blocked-by": "blocked_by", "--dep": "blocker" }[option]} ${name} of ${item} was not written: ${reason}`.replaceAll("\0", "\\0");
     console.error(text);
     result.relationsLeftOut.push(text);
   };
