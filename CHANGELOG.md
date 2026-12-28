@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An exported hierarchy cannot be imported into another tracker ([pm-csv-export-hierarchy](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-export-hierarchy.toon))
+
 ## 2026.12.28 - 2026-12-28
 
 ### Fixed

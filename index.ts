@@ -15,6 +15,7 @@ import type { LineageField } from "./lineage.ts";
 import { applyEditSession, exportEditSession, EditRefusal } from "./roundtrip.ts";
 import { buildMutationIntent, mutationScopeArguments, matchesMutationScope } from "./mutation-intent.ts";
 import { registerJoinCommands } from "./join-plans.ts";
+import { blockerNames, blockersCell, linkOrder, resolveLinks } from "./file-links.ts";
 import { registerTableSchemaCommands } from "./table-schema.ts";
 import { admitCSV, AdmissionRefusal, admissionPreviewFailure, admissionSettingsChanged, withAdmissionTargetChecks, assertCSVAdmission, findAdmissionFailure, normalizeAdmissionFilter, parseAdmissionOptions, readAdmittedSource, registerAdmissionCommand, requireAdmissionCapability } from "./admission.ts";
 import type { AdmissionOptions, AdmissionTargetChecks } from "./admission.ts";
@@ -92,8 +93,11 @@ interface PmItem {
   release?: string;
   blocked_by?: string;
   description?: string;
+  dependencies?: Array<{ id?: string; kind: string }>;
   /** Derived on export from the csv-source: provenance tag (not a stored field). */
   csv_source?: string;
+  /** Derived on export from the dependencies: the ids of all blockers. */
+  blockers?: string;
 }
 
 // Columns accepted on import (order independent — driven by header row).
@@ -138,6 +142,7 @@ const EXPORT_COLUMNS: Array<keyof PmItem> = [
   "created_at",
   "updated_at",
   "description",
+  "blockers",
 ];
 
 /** Recognized status values for the `csv validate` report. */
@@ -899,7 +904,8 @@ function suggestClosest(input: string, valid: readonly string[]): string | undef
  */
 function validateFieldMapTargets(fieldMap: Record<string, string>): string[] {
   const warnings: string[] = [];
-  const valid = IMPORT_COLUMNS as readonly string[];
+  // `id` is no field of the new item; it names the row for the relations of other rows.
+  const valid: readonly string[] = [...IMPORT_COLUMNS, "id", "blockers"];
   for (const [from, to] of Object.entries(fieldMap)) {
     if (!valid.includes(to)) {
       const suggestion = suggestClosest(to, valid);
@@ -1223,6 +1229,8 @@ interface ParsedRow {
   sprint?: string;
   release?: string;
   blocked_by?: string;
+  /** Items that block this one. Only an import that links rows sets it. */
+  blockers?: string[];
   description?: string;
 }
 
@@ -1319,6 +1327,11 @@ function rowMatchesFilter(row: ParsedRow, filter: ImportRowFilter | undefined, d
  * creates — so the envelope's receipt is checked before any key is read.
  */
 function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): Map<string, string> {
+  return csvKeyIndex(readAllItems(pmRoot, spawn));
+}
+
+/** Read every item of the tracker, or fail: a part of them or an unreadable answer never counts as all. */
+function readAllItems(pmRoot: string, spawn: PmSpawn): PmItem[] {
   const result = spawn(
     completeListArgs(pmRoot),
     { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
@@ -1335,7 +1348,6 @@ function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): Map<string, str
   if (result.status !== 0) {
     throw new CommandError(result.stderr?.trim() || "pm list --all failed");
   }
-  let items: PmItem[] = [];
   let parsed: unknown;
   try {
     parsed = JSON.parse(result.stdout);
@@ -1351,8 +1363,21 @@ function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): Map<string, str
         + "which would make --upsert create duplicates.",
     );
   }
-  items = assertListAllComplete(parsed);
-  return csvKeyIndex(items);
+  return assertListAllComplete(parsed);
+}
+
+/** What an import knows about the relations of its rows. */
+interface FileLinks {
+  /** The items by the `id` cells of the rows that are imported already. */
+  items: Map<string, string>;
+  /** The blockers of each item of the tracker, read once and only when a row has blockers. */
+  tracker: () => ReadonlyMap<string, readonly string[]>;
+}
+
+/** Start an import that has linked no row yet. */
+function createFileLinks(pmRoot: string): FileLinks {
+  let tracker: Map<string, string[]> | undefined;
+  return { items: new Map(), tracker: () => tracker ??= new Map(readAllItems(pmRoot, spawnPm).map((item) => [item.id, blockerNames(blockersCell(item))])) };
 }
 
 /** Build only the package-owned provenance-key index from a certified native read. */
@@ -1384,6 +1409,7 @@ function processImportRow(
   opts: CsvImportOptions,
   keyIndex: Map<string, string>,
   result: ImportResult,
+  links: FileLinks,
 ): void {
   const { get, parsed } = rowFields(headers, row);
 
@@ -1418,13 +1444,20 @@ function processImportRow(
     return;
   }
 
+  /** Later rows can name this one. Of two rows with one id the first counts. */
+  const nameRow = (name: string, id: string): void => { if (name && !links.items.has(name)) links.items.set(name, id); };
   try {
+    const linked = resolveLinks({ ...parsed, blockers: blockerNames(get("blockers")) }, links.items, links.tracker, existingId);
+    Object.assign(parsed, linked.row);
+    if (linked.unknown.length) console.error(`Row ${lineNo}: left out ${linked.unknown.join(", ")} as blocker: neither a row of the file nor an item of the tracker`);
     if (existingId) {
       upsertUpdate(pmRoot, existingId, parsed, opts.source);
+      nameRow(get("id"), existingId);
       result.updated++;
     } else {
       const newId = upsertCreate(pmRoot, parsed, opts.keyField ? keyValue : undefined, opts.source);
       if (opts.keyField && keyValue && newId) keyIndex.set(normalizeKeyValue(keyValue), newId);
+      nameRow(get("id"), newId);
       result.imported++;
     }
   } catch (err: unknown) {
@@ -1520,9 +1553,14 @@ function processImportRows(
   result: ImportResult,
 ): void {
   const keyIndex = opts.keyField ? loadKeyIndex(pmRoot) : new Map<string, string>();
-  for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex++) {
+  const links = createFileLinks(pmRoot);
+  const order = opts.dryRun || !headers.includes("id") ? dataRows.keys() : linkOrder(dataRows.map((row) => {
+    const { get, parsed } = rowFields(headers, row);
+    return { ...parsed, id: get("id"), blockers: blockerNames(get("blockers")) };
+  }));
+  for (const rowIndex of order) {
     const lineNo = opts.skipHeaders ? rowIndex + 1 : rowIndex + 2;
-    processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result);
+    processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result, links);
   }
 }
 
@@ -2278,6 +2316,8 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
   // reports its CSV error before any workspace lookup is attempted.
   let keyIndex = new Map<string, string>();
   if (headerResolved && opts.keyField) keyIndex = loadKeyIndex(pmRoot);
+  // A stream cannot look ahead, so a row can only name rows above it.
+  const links = createFileLinks(pmRoot);
 
   await streamCSVFile(filePath, opts.delimiter, opts.encoding ?? "utf-8", (row: string[]) => {
     logicalRowIndex++;
@@ -2295,7 +2335,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
     }
 
     const lineNo = logicalRowIndex;
-    processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result);
+    processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result, links);
   });
 
   return result;
@@ -2306,11 +2346,12 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
  * Flag names verified against the installed `pm create`/`pm update` contracts:
  * --parent, --assignee, --sprint, --release, --blocked-by.
  */
-function csvRelationalOptions(p: ParsedRow): Pick<NonNullable<Parameters<typeof createNativeCsv>[0]>, "parent" | "assignee" | "sprint" | "release" | "blockedBy"> {
+function csvRelationalOptions(p: ParsedRow): Pick<NonNullable<Parameters<typeof createNativeCsv>[0]>, "parent" | "assignee" | "sprint" | "release" | "blockedBy" | "dep"> {
   // Updates own only nonempty cells. Absent/empty cells preserve current state,
   // including all dependency edges; create mode still suppresses ambient defaults.
+  // pm tells relations apart by their source, and without one a create and an update would store the same blocker twice.
   return Object.fromEntries(Object.entries({ parent: p.parent, assignee: p.assignee,
-    sprint: p.sprint, release: p.release, blockedBy: p.blocked_by }).filter(([, value]) => value !== undefined));
+    sprint: p.sprint, release: p.release, blockedBy: p.blocked_by, dep: p.blockers?.map((id) => `id=${id},kind=blocked_by,source_kind=csv`) }).filter(([, value]) => value !== undefined));
 }
 
 /** Render the same selected scope options used by admitted native mutations. */
@@ -3103,6 +3144,8 @@ function buildCsvExport(
   for (const item of items) {
     const sourceTag = (item.tags ?? []).find((t) => t.startsWith(SOURCE_TAG_PREFIX));
     if (sourceTag) item.csv_source = decodeKeyTagValue(sourceTag.slice(SOURCE_TAG_PREFIX.length));
+    // A workspace can have a field of its own with this name.
+    item.blockers ??= blockersCell(item);
   }
 
   const dataRows = items.map((item) =>
