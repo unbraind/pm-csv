@@ -15,6 +15,7 @@ import type { LineageField } from "./lineage.ts";
 import { applyEditSession, exportEditSession, EditRefusal } from "./roundtrip.ts";
 import { buildMutationIntent, mutationScopeArguments, matchesMutationScope } from "./mutation-intent.ts";
 import { registerJoinCommands } from "./join-plans.ts";
+import { closingArguments, completionDayOf, isCompletionDay } from "./closing.ts";
 import { blockerNames, blockersOf, chooseLinks, FileLinks, refusalReason, type OpenLink } from "./file-links.ts";
 import { registerTableSchemaCommands } from "./table-schema.ts";
 import { admitCSV, AdmissionRefusal, admissionPreviewFailure, admissionSettingsChanged, withAdmissionTargetChecks, assertCSVAdmission, findAdmissionFailure, normalizeAdmissionFilter, parseAdmissionOptions, readAdmittedSource, registerAdmissionCommand, requireAdmissionCapability } from "./admission.ts";
@@ -93,6 +94,9 @@ interface PmItem {
   release?: string;
   blocked_by?: string;
   description?: string;
+  close_reason?: string;
+  completed_at?: string;
+  closed_at?: string;
   dependencies?: Array<{ id?: string; kind: string }>;
   /** Derived on export from the csv-source: provenance tag (not a stored field). */
   csv_source?: string;
@@ -118,13 +122,15 @@ const IMPORT_COLUMNS = [
   "release",
   "blocked_by",
   "description",
+  "close_reason",
+  "completed_at",
 ] as const;
 
 /** What `--map` can point to. `id` names a row for the relations of other rows, and `blockers` holds any number of names. */
 const MAP_TARGETS = [...IMPORT_COLUMNS, "id", "blockers"] as const;
 
 /** The order of columns in a file without a header row. It is fixed, because such files have nothing else to go by. */
-const POSITIONAL_COLUMNS = IMPORT_COLUMNS.filter((column) => column !== "description");
+const POSITIONAL_COLUMNS = IMPORT_COLUMNS.filter((column) => !["description", "close_reason", "completed_at"].includes(column));
 
 // Columns written on export (fixed order)
 const EXPORT_COLUMNS: Array<keyof PmItem> = [
@@ -146,6 +152,8 @@ const EXPORT_COLUMNS: Array<keyof PmItem> = [
   "updated_at",
   "description",
   "blockers",
+  "close_reason",
+  "completed_at",
 ];
 
 /** Recognized status values for the `csv validate` report. */
@@ -1235,6 +1243,8 @@ interface ParsedRow {
   release?: string;
   blocked_by?: string;
   description?: string;
+  close_reason?: string;
+  completed_at?: string;
 }
 
 /**
@@ -1250,6 +1260,8 @@ function rowFields(
     return idx >= 0 ? (row[idx] ?? "").trim() : "";
   };
 
+  // A lone dash stands for "nothing" in many tables, and the pm command would read it as "take the standard input".
+  const text = (name: string): string | undefined => ["", "-"].includes(get(name)) ? undefined : row[col(name)];
   const rawStatus = get("status");
   const rawPriority = get("priority");
   const priority = rawPriority ? parseInt(rawPriority, 10) : undefined;
@@ -1271,8 +1283,9 @@ function rowFields(
       release: get("release") || undefined,
       // Accept both blocked_by and a friendlier blocked-by header.
       blocked_by: get("blocked_by") || get("blocked-by") || undefined,
-      // A lone dash stands for "nothing" in many tables, and the pm command would read it as "take the standard input".
-      description: ["", "-"].includes(get("description")) ? undefined : row[col("description")],
+      description: text("description"),
+      close_reason: text("close_reason"),
+      completed_at: text("completed_at")?.trim(),
     },
   };
 }
@@ -2043,8 +2056,11 @@ async function importCSVAtomicInternal(
     isUpdate: boolean;
     revision?: string;
     creation?: string;
+    /** The status of the existing item before this row, also after an earlier row of the same item. */
+    before?: string;
   }
   const planned: PlannedRow[] = [];
+  const statuses = new Map((admittedItems ?? []).map(({ id, status }) => [id, status as string]));
   const planningSettings = await readSettings(pmRoot);
   const defaultStatus = opts.admission === undefined ? undefined : resolveRuntimeStatusRegistry(planningSettings.schema).open_status;
 
@@ -2089,7 +2105,8 @@ async function importCSVAtomicInternal(
     const creation = revision === undefined || existingId ? undefined : nativeSdk.normalizeItemId(
       requireAdmissionCapability(nativeSdk.deriveMutationTransactionId)(`${transactionId}:${rowIndex}`), (await readSettings(pmRoot)).id_prefix);
     if (creations?.has(rowIndex) && creations.get(rowIndex) !== creation) throw new AdmissionRefusal("csv_admission_target_changed", "A recorded creation identity differs from this admitted source domain. Reconcile the retained journal before applying.");
-    planned.push({ rowIndex, lineNo, parsed, keyValue, existingId, isUpdate: Boolean(existingId), revision, creation });
+    planned.push({ rowIndex, lineNo, parsed, keyValue, existingId, isUpdate: Boolean(existingId), revision, creation, before: existingId && statuses.get(existingId) });
+    if (existingId && parsed.status) statuses.set(existingId, parsed.status);
   }
 
   if (opts.admission !== undefined) {
@@ -2131,8 +2148,11 @@ async function importCSVAtomicInternal(
     }
     if (!owned || row.isUpdate) continue;
     const document = await readUpdateDocument(pmRoot, owned);
-    if (!matchesMutationScope(document, { parent: row.parsed.parent, assignee: row.parsed.assignee,
-      sprint: row.parsed.sprint, release: row.parsed.release, blockedBy: row.parsed.blocked_by,
+    /** Closing an item takes its assignee and its blocker away, so a finished row does not expect them while the item is closed. */
+    const kept = (key: "assignee" | "blocked_by"): string | undefined =>
+      row.parsed.status === "closed" && document.metadata.status === "closed" && document.metadata[key] === undefined ? undefined : row.parsed[key];
+    if (!matchesMutationScope(document, { parent: row.parsed.parent, assignee: kept("assignee"),
+      sprint: row.parsed.sprint, release: row.parsed.release, blockedBy: kept("blocked_by"),
       ...(!row.parsed.blocked_by ? { dep: [] } : {}) }, comparisonSettings, undefined, "patch")) {
       throw new CommandError("Atomic CSV replay scope differs from the reviewed rows. Reconcile current parent, assignment, planning and dependency fields before importing again.", EXIT_CODE.USAGE);
     }
@@ -2142,7 +2162,7 @@ async function importCSVAtomicInternal(
     await verifySettings(pmRoot);
     const pending: BulkItemMutation[] = planned.filter(row => !admittedApplied.has(row.rowIndex)).map(row => ({
       op: row.isUpdate ? "update" : "create", id: row.existingId ?? row.creation!,
-      options: nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, [ownershipTag, rowTagFor(row.rowIndex)]),
+      options: nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, [ownershipTag, rowTagFor(row.rowIndex)], row.before),
     }));
     if (pending.length) {
       try { await admissionPreview!({ pmRoot, author, transactionId: `csv-admit-preview-${transactionId}`, mutations: pending }); }
@@ -2155,7 +2175,7 @@ async function importCSVAtomicInternal(
   if (opts.dryRun) {
     for (const row of planned) {
       result.previews.push({ action: admittedApplied.has(row.rowIndex) ? "unchanged" : row.isUpdate ? "update" : "create",
-        ...nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, [ownershipTag, rowTagFor(row.rowIndex)]) });
+        ...nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, [ownershipTag, rowTagFor(row.rowIndex)], row.before) });
       if (admittedApplied.has(row.rowIndex)) continue;
       if (row.isUpdate) result.updated++; else result.imported++;
     }
@@ -2210,7 +2230,7 @@ async function importCSVAtomicInternal(
         if (!row.isUpdate && opts.keyField && row.keyValue && csvKeyIndex(certifyCompleteListResult(await listAllComplete({}, { pmRoot })).items).has(normalizeKeyValue(row.keyValue))) {
           throw new AdmissionRefusal("csv_admission_target_changed", "A key appeared after admission planning. Re-read current SDK state and preview a fresh import before writing.");
         }
-        const options = nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, ownershipTags);
+        const options = nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, ownershipTags, row.before);
         if (row.isUpdate) await updateNativeCsv(row.existingId!, { ...options, author, message: `${rowTag}:apply` }, { pmRoot });
         else await createNativeCsv({ ...options, id: row.creation, author, message: `${rowTag}:create` }, { pmRoot });
         appliedId = row.existingId ?? row.creation!;
@@ -2412,11 +2432,11 @@ function csvCloseArgs(pmRoot: string, id: string, reason: string, expected: stri
 
 /**
  * Build the `pm close --reason` text for an imported row whose CSV status is
- * terminal (`closed`/`canceled`). Since pm-cli 2026.8.3 the CLI enforces
- * governance.require_close_reason on every `closed` transition, and the CSV
- * source carries no close-reason/resolution field (see {@link IMPORT_COLUMNS}),
- * so the reason states the import provenance factually instead of inventing an
- * outcome (e.g. "completed") that the source never recorded.
+ * terminal (`closed`/`canceled`) and whose `close_reason` is empty. Since
+ * pm-cli 2026.8.3 the CLI enforces governance.require_close_reason on every
+ * `closed` transition, so the reason states the import provenance factually
+ * instead of inventing an outcome (e.g. "completed") that the source never
+ * recorded.
  */
 function importCloseReason(status: string, source?: string): string {
   const origin = source ? ` from ${source}` : "";
@@ -2424,7 +2444,7 @@ function importCloseReason(status: string, source?: string): string {
 }
 
 /** Native options shared by admitted previews and apply; SDK owns field and lifecycle normalization. */
-function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, keyValue: string | undefined, source: string | undefined, ownershipTags: string[]): NonNullable<Parameters<typeof createNativeCsv>[0]> {
+function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, keyValue: string | undefined, source: string | undefined, ownershipTags: string[], before?: string): NonNullable<Parameters<typeof createNativeCsv>[0]> {
   const tags = [...p.tags, ...(!update && keyValue ? [`${KEY_TAG_PREFIX}${encodeKeyTagValue(normalizeKeyValue(keyValue))}`] : []),
     ...(source ? [`${SOURCE_TAG_PREFIX}${encodeKeyTagValue(source)}`] : []), ...ownershipTags];
   const values = buildMutationIntent({ title: p.title, ...(p.type ? { type: p.type } : {}), ...(p.status ? { status: p.status } : {}),
@@ -2434,8 +2454,12 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
     ...(p.deadline ? { deadline: p.deadline } : {}), ...csvRelationalOptions(p),
     ...(update ? { addTags: tags } : { tags: tags.join(",") }) }, update ? "patch" : "create");
   const options = update ? values : pinCreateDefaults(values, settings);
-  if (options.status !== undefined && isTerminalStatus(options.status, resolveRuntimeStatusRegistry(settings.schema))) {
-    options.closeReason = importCloseReason(options.status, source);
+  const registry = resolveRuntimeStatusRegistry(settings.schema), status = options.status ?? before;
+  if (status !== undefined && isTerminalStatus(status, registry)) {
+    // An item that ended already keeps its reason when the cell is empty.
+    const reason = p.close_reason ?? (status === before ? undefined : importCloseReason(status, source));
+    if (reason !== undefined) options.closeReason = reason;
+    if (p.completed_at && status === registry.close_status) options.completedAt = p.completed_at;
   }
   return options;
 }
@@ -2449,8 +2473,9 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
  * closed` is rejected with close_reason_required (governance.require_close_reason
  * is enforced since pm-cli 2026.8.3 and create has no --reason flag). Such rows
  * are created as `open` and immediately transitioned through `pm close --reason`
- * with the factual import provenance ({@link importCloseReason}). `canceled` is
- * not gated by that policy and is still set directly at create time.
+ * with the reason of the row, or with the factual import provenance
+ * ({@link importCloseReason}). `canceled` is not gated by that policy and is
+ * still set directly at create time, together with the reason of the row.
  *
  * GUARANTEE (and its limits): the create-then-close sequence for a `closed` row
  * is NOT atomic — the item is already persisted as `open` when the close runs.
@@ -2495,8 +2520,10 @@ function upsertCreate(
   // See the function docstring: terminal `closed` is applied via pm close
   // after the create, never via `pm create --status closed`.
   const createStatus = !p.status || p.status === "closed" ? "open" : p.status;
+  const closing = closingArguments(p, p.status);
   const args = ["--path", pmRoot, "create", "--title", p.title, "--status", createStatus, "--json"];
   appendMutableItemArgs(args, p, false);
+  if (createStatus !== "open") args.push(...closing.reason);
   if (tags.length > 0) args.push("--tags", tags.join(","));
 
   const r = spawnSync("pm", args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
@@ -2578,7 +2605,7 @@ function upsertCreate(
   if (p.status === "closed") {
     const cr = spawnSync(
       "pm",
-      csvCloseArgs(pmRoot, id, importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."),
+      [...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day],
       { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
     );
     // Deliberately NO assertPmOutputFit(cr, "close") here: a null close status
@@ -2622,12 +2649,16 @@ function upsertCreate(
   return id;
 }
 
+/** Whether a row says that its work ended. */
+const isTerminal = (status: ItemStatus | undefined): boolean => status === "closed" || status === "canceled";
+
 /**
  * Update an existing item in place. Every status except closed goes through
  * `pm update --status`. Closed is applied afterwards through `pm close --reason`,
  * because governance.require_close_reason forbids closing without a reason. Both
- * terminal statuses carry the factual import provenance ({@link importCloseReason}),
- * never an invented outcome.
+ * terminal statuses carry the reason of the row, or the factual import provenance
+ * ({@link importCloseReason}), never an invented outcome. A row without a status
+ * writes its reason and day only to an item that ended.
  *
  * pm refuses to close an item that already ended. An item that already has the
  * imported terminal status keeps it with its reason, and a canceled item is
@@ -2660,16 +2691,19 @@ function upsertUpdate(
   if (source) addTags.push(`${SOURCE_TAG_PREFIX}${encodeKeyTagValue(source)}`);
   if (extraTags && extraTags.length > 0) addTags.push(...extraTags);
   if (addTags.length > 0) args.push("--add-tags", addTags.join(","));
-  const ends = p.status === "closed" || p.status === "canceled";
-  const before = ends ? itemStatus(pmRoot, id) : undefined;
-  if (ends && before === undefined) throw new Error(`the status of item ${id} could not be read; nothing was written for this row.`);
+  const ends = isTerminal(p.status), asks = ends || (!p.status && (p.close_reason ?? p.completed_at) !== undefined);
+  const before = asks ? itemStatus(pmRoot, id) : undefined;
+  if (asks && before === undefined) throw new Error(`the status of item ${id} could not be read; nothing was written for this row.`);
   const closes = p.status === "closed" && before !== "closed";
+  const closing = closingArguments(p, p.status ?? before);
   if (closes) {
     // `update` cannot set a closed status, so `pm close` follows below.
     if (before === "canceled") args.push("--status", "open");
-  } else if (p.status && p.status !== "closed") {
-    args.push("--status", p.status);
-    if (ends && before !== p.status) args.push("--close-reason", importCloseReason(p.status, source));
+  } else {
+    if (p.status && p.status !== "closed") args.push("--status", p.status);
+    if (closing.reason.length > 0) args.push(...closing.reason);
+    else if (p.status === "canceled" && before !== p.status) args.push("--close-reason", importCloseReason(p.status, source));
+    args.push(...closing.day);
   }
 
   const r = spawnSync("pm", args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
@@ -2698,7 +2732,7 @@ function upsertUpdate(
   // effect too — the close, like the update, is a single non-atomic subprocess.
   if (closes) {
     const reopened = before === "canceled" ? " It was canceled before and may be open now." : "";
-    const cr = spawnSync("pm", [...csvCloseArgs(pmRoot, id, importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+    const cr = spawnSync("pm", [...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...closing.day, ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
     if (cr.status === null) {
       throw new CommandError(
         `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the close may already have been applied too — verify the item by id before retrying.${reopened}`,
@@ -2738,6 +2772,7 @@ interface CsvValidateReport {
   rowsWithUnknownStatus: number;
   rowsWithNonIntegerPriority: number;
   rowsWithOutOfRangePriority: number;
+  rowsWithUnreadableCompletedAt: number;
   autoMappings: AutoFieldMapping[];
   /** Helpful warnings about unknown --map targets or missing source headers. */
   fieldMapWarnings: string[];
@@ -2784,6 +2819,7 @@ function validateParsedCSV(
   let rowsWithUnknownStatus = 0;
   let rowsWithNonIntegerPriority = 0;
   let rowsWithOutOfRangePriority = 0;
+  let rowsWithUnreadableCompletedAt = 0;
   const seenColumns = new Set<string>();
   const duplicateMappedColumns: string[] = [];
   for (const col of mappedColumns) {
@@ -2794,6 +2830,7 @@ function validateParsedCSV(
   const titleIdx = mappedColumns.indexOf("title");
   const statusIdx = mappedColumns.indexOf("status");
   const priorityIdx = mappedColumns.indexOf("priority");
+  const completedIdx = mappedColumns.indexOf("completed_at");
 
   for (const row of dataRows) {
     if (hasTitleColumn) {
@@ -2813,6 +2850,8 @@ function validateParsedCSV(
         if (n < 0 || n > 4) rowsWithOutOfRangePriority++;
       }
     }
+    const completed = (row[completedIdx] ?? "").trim();
+    if (!["", "-"].includes(completed) && !isCompletionDay(completed)) rowsWithUnreadableCompletedAt++;
   }
 
   if (rawHeaders.length === 0) {
@@ -2838,6 +2877,9 @@ function validateParsedCSV(
   if (rowsWithOutOfRangePriority > 0) {
     issues.push(`${rowsWithOutOfRangePriority} row(s) have a priority outside pm's 0-4 range (pm may reject them).`);
   }
+  if (rowsWithUnreadableCompletedAt > 0) {
+    issues.push(`${rowsWithUnreadableCompletedAt} row(s) have a completed_at that is no date (closed ones would not be imported).`);
+  }
 
   // Only a missing title column (or empty file) is a structural problem.
   const ok = hasTitleColumn && rawHeaders.length > 0;
@@ -2853,6 +2895,7 @@ function validateParsedCSV(
     rowsWithUnknownStatus,
     rowsWithNonIntegerPriority,
     rowsWithOutOfRangePriority,
+    rowsWithUnreadableCompletedAt,
     autoMappings: [],
     fieldMapWarnings: [],
     issues,
@@ -2879,6 +2922,7 @@ function strictValidationIssues(report: CsvValidateReport): string[] {
   if (report.rowsWithUnknownStatus > 0) issues.push(`${report.rowsWithUnknownStatus} row(s) with unknown status`);
   if (report.rowsWithNonIntegerPriority > 0) issues.push(`${report.rowsWithNonIntegerPriority} row(s) with non-integer priority`);
   if (report.rowsWithOutOfRangePriority > 0) issues.push(`${report.rowsWithOutOfRangePriority} row(s) with out-of-range priority`);
+  if (report.rowsWithUnreadableCompletedAt > 0) issues.push(`${report.rowsWithUnreadableCompletedAt} row(s) with a completed_at that is no date`);
   return [...new Set(issues)];
 }
 
@@ -3186,6 +3230,7 @@ function buildCsvExport(
       // Not a stored field. A custom field can still store its values under this name and has a column of its own.
       if (col === "blockers") return blockersOf(item).join(",");
       const prop = opts.columnSource && Object.hasOwn(opts.columnSource, col) ? opts.columnSource[col] : col;
+      if (prop === "completed_at") return completionDayOf(item);
       const val = Object.hasOwn(item, prop) ? (item as unknown as Record<string, unknown>)[prop] : undefined;
       if (val === undefined || val === null) return "";
       if (Array.isArray(val)) {
@@ -3365,7 +3410,7 @@ export default {
         "Import pm items from a CSV file with full RFC-4180 parsing (quoted fields, " +
         "embedded newlines, escaped quotes, BOM, CRLF). Expected columns: title, type, " +
         "status, priority, tags, deadline, body, parent, assignee, sprint, release, " +
-        "blocked_by, description. Only 'title' is required. Use --map to remap arbitrary headers, " +
+        "blocked_by, description, close_reason, completed_at. Only 'title' is required. Use --map to remap arbitrary headers, " +
         "--auto-map to infer common aliases (e.g. summary->title), " +
         "--key for idempotent re-import (upsert), --encoding for non-UTF-8 files, " +
         "--source to record import provenance in the csv_source field, and " +
