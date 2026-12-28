@@ -151,7 +151,7 @@ test("only blockers that an item lacks are written, and none when it cannot be r
 });
 
 test("a reason is one line, whatever pm answers", () => {
-  const reason = (status: number | null, stderr = "") => refusalReason({ status, stderr }, () => "pm update was ended");
+  const reason = (status: number | null, stderr = "") => refusalReason({ status, stderr }, "pm update was ended");
   assert.equal(reason(0), undefined);
   assert.equal(reason(null), "pm update was ended; it may be there already");
   assert.equal(reason(2, "Error: Command failed\n\nWhat happened:\n  An item cannot be its own parent.\n\nWhy:\n  x\n"), "An item cannot be its own parent.");

@@ -1553,7 +1553,7 @@ function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult):
     // A value with a NUL byte can be no argument, and the call throws.
     try {
       const update = spawnPm(["--path", pmRoot, "update", item, ...values], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
-      return refusalReason(update, () => describePmNullStatus(update, "update"));
+      return refusalReason(update, describePmNullStatus(update, "update"));
     } catch (error) { return (error as Error).message; }
   };
   for (let before = Infinity; open.length;) {

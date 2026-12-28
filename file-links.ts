@@ -44,12 +44,12 @@ export const blockersOf = ({ dependencies }: { dependencies?: Array<{ id?: strin
  * Why pm refused an update, in one line.
  *
  * @param update - The finished process.
- * @param ended - Says how it ended without an exit status; then nobody knows what was written.
+ * @param ended - How it ended if it has no exit status; then nobody knows what was written.
  * @returns The reason, or nothing after a success.
  */
-export function refusalReason({ status, stderr }: { status: number | null; stderr: string }, ended: () => string): string | undefined {
+export function refusalReason({ status, stderr }: { status: number | null; stderr: string }, ended: string): string | undefined {
   if (status === 0) return undefined;
-  if (status === null) return `${ended()}; it may be there already`;
+  if (status === null) return `${ended}; it may be there already`;
   return (/^What happened:\s+(.*)$/m.exec(stderr)?.[1] ?? stderr.trim().split("\n")[0]!).replace(/^Error: /, "").trim();
 }
 
