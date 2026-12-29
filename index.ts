@@ -3,7 +3,7 @@ import type { CommandDefinition, ExtensionApi, ExtensionModule } from "@unbraine
 import * as nativeSdk from "@unbrained/pm-cli/sdk";
 import { readFileSync, writeFileSync, createReadStream, mkdirSync } from "node:fs";
 import { basename, resolve } from "node:path";
-import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
 import { captureSettings, inSettingsTransaction, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withSettings, withSettingsFence } from "./settings-snapshot.ts";
@@ -33,6 +33,7 @@ import type {
   BulkItemMutation,
   ItemStatus as NativeItemStatus,
 } from "@unbrained/pm-cli/sdk";
+import { spawnPm } from "./running-pm.ts";
 
 
 // ---------------------------------------------------------------------------
@@ -780,11 +781,6 @@ export interface PmSpawnOptions {
  * CLI and mutated - instead of mocking `child_process`.
  */
 export type PmSpawn = (args: string[], options: PmSpawnOptions) => SpawnSyncReturns<string>;
-
-/** Real {@link PmSpawn} over `child_process.spawnSync`. */
-function spawnPm(args: string[], options: PmSpawnOptions): SpawnSyncReturns<string> {
-  return spawnSync("pm", args, options);
-}
 
 /**
  * Normalize a dedup key value for stable matching. pm lower-cases tags on
@@ -1945,9 +1941,7 @@ function compensateCreate(
   if (status === undefined) return; // absent or unverified; never invent closure
   if (status !== "closed") {
     // Compensation records the rollback outcome through the normal close contract.
-    const closeResult = spawnSync(
-      "pm",
-      csvCloseArgs(pmRoot, id, reason, "The failed CSV import leaves no active created item.", "Closing the created item as CSV import compensation."),
+    const closeResult = spawnPm(csvCloseArgs(pmRoot, id, reason, "The failed CSV import leaves no active created item.", "Closing the created item as CSV import compensation."),
       { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
     );
     if (closeResult.status !== 0) {
@@ -1962,9 +1956,7 @@ function compensateCreate(
     }
   }
   if (markers.length > 0) {
-    const markerCleanup = spawnSync(
-      "pm",
-      ["--path", pmRoot, "update", id, "--remove-tags", markers.join(","), ...mutationScopeArguments({}, "patch")],
+    const markerCleanup = spawnPm(["--path", pmRoot, "update", id, "--remove-tags", markers.join(","), ...mutationScopeArguments({}, "patch")],
       { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
     );
     if (markerCleanup.status !== 0) {
@@ -2526,7 +2518,7 @@ function upsertCreate(
   if (createStatus !== "open") args.push(...closing.reason);
   if (tags.length > 0) args.push("--tags", tags.join(","));
 
-  const r = spawnSync("pm", args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+  const r = spawnPm(args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
   // Parse the id BEFORE any status check. `pm create` is a WRITE: by the time
   // spawnSync returns it may have ALREADY persisted the item, even if its
   // receipt then overran the buffer (status null). Asserting before the parse
@@ -2568,9 +2560,7 @@ function upsertCreate(
     // and the real resulting state (closed, or still-open with the close's
     // failure cause), so the operator never stops looking for an open orphan.
     if (id) {
-      const rc = spawnSync(
-        "pm",
-        csvCloseArgs(pmRoot, id, "csv import create overran its receipt buffer; closing the orphaned created item", "The failed CSV create leaves no active orphan.", "Closing the identified created item after its receipt failed."),
+      const rc = spawnPm(csvCloseArgs(pmRoot, id, "csv import create overran its receipt buffer; closing the orphaned created item", "The failed CSV create leaves no active orphan.", "Closing the identified created item after its receipt failed."),
         { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
       );
       const createCause = describePmNullStatus(r, "create");
@@ -2603,9 +2593,7 @@ function upsertCreate(
     );
   }
   if (p.status === "closed") {
-    const cr = spawnSync(
-      "pm",
-      [...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day],
+    const cr = spawnPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day],
       { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
     );
     // Deliberately NO assertPmOutputFit(cr, "close") here: a null close status
@@ -2706,7 +2694,7 @@ function upsertUpdate(
     args.push(...closing.day);
   }
 
-  const r = spawnSync("pm", args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+  const r = spawnPm(args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
   // `pm update` is a WRITE: a null status (receipt overrun or a signal kill)
   // means the mutation may already have been applied to the item, so the
   // failure must carry the item id and state that explicitly — matching the
@@ -2732,7 +2720,7 @@ function upsertUpdate(
   // effect too — the close, like the update, is a single non-atomic subprocess.
   if (closes) {
     const reopened = before === "canceled" ? " It was canceled before and may be open now." : "";
-    const cr = spawnSync("pm", [...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...closing.day, ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+    const cr = spawnPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...closing.day, ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
     if (cr.status === null) {
       throw new CommandError(
         `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the close may already have been applied too — verify the item by id before retrying.${reopened}`,
