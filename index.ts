@@ -33,6 +33,7 @@ import type {
   BulkItemMutation,
   ItemStatus as NativeItemStatus,
 } from "@unbrained/pm-cli/sdk";
+import { callPm, withRunningClient } from "./pm-call.ts";
 import { spawnPm } from "./running-pm.ts";
 
 
@@ -452,13 +453,16 @@ function streamCSVFile(
   filePath: string,
   delimiter: string,
   encoding: SupportedEncoding,
-  onRow: (row: string[]) => void,
+  onRow: (row: string[]) => Promise<void>,
 ): Promise<void> {
   const bufEnc: BufferEncoding = encoding === "utf-8" ? "utf8" : (encoding as BufferEncoding);
 
   return (async () => {
     const stream = createReadStream(filePath, { encoding: bufEnc });
-    const parser = new StreamingCSVParser(delimiter, onRow);
+    const rows: string[][] = [];
+    const parser = new StreamingCSVParser(delimiter, (row) => rows.push(row));
+    /** Work through the rows that are complete, one after the other. */
+    const drain = async (): Promise<void> => { for (const row of rows.splice(0)) await onRow(row); };
     let firstChunk = true;
     try {
       for await (const chunk of stream) {
@@ -467,8 +471,10 @@ function streamCSVFile(
         const text = firstChunk ? stripBOM(chunk as string) : chunk as string;
         firstChunk = false;
         parser.push(text);
+        await drain();
       }
       parser.end();
+      await drain();
     } catch (error: unknown) {
       stream.destroy();
       throw error;
@@ -1394,7 +1400,7 @@ function csvKeyIndex(items: readonly Pick<PmItem, "id" | "tags">[]): Map<string,
  * {@link ImportResult} in place. Extracted so the in-memory and streaming
  * import paths share one code path for filtering, dry-run preview, and upsert.
  */
-function processImportRow(
+async function processImportRow(
   pmRoot: string,
   headers: string[],
   row: string[],
@@ -1403,7 +1409,7 @@ function processImportRow(
   keyIndex: Map<string, string>,
   result: ImportResult,
   links: FileLinks,
-): void {
+): Promise<void> {
   const { get, parsed } = rowFields(headers, row);
   links.see(get("id"));
 
@@ -1443,11 +1449,11 @@ function processImportRow(
   parsed.blocked_by = links.now(named.blocked_by, Boolean(existingId));
   try {
     if (existingId) {
-      upsertUpdate(pmRoot, existingId, parsed, opts.source);
+      await upsertUpdate(pmRoot, existingId, parsed, opts.source);
       links.add(lineNo, get("id"), existingId, named, true);
       result.updated++;
     } else {
-      const newId = upsertCreate(pmRoot, parsed, opts.keyField ? keyValue : undefined, opts.source);
+      const newId = await upsertCreate(pmRoot, parsed, opts.keyField ? keyValue : undefined, opts.source);
       if (opts.keyField && keyValue && newId) keyIndex.set(normalizeKeyValue(keyValue), newId);
       links.add(lineNo, get("id"), newId, named, false);
       result.imported++;
@@ -1544,37 +1550,39 @@ function prepareInMemoryImport(
  * that comes later: an item cannot go below its own child before the child has
  * moved. Refused ones are therefore tried again while one more succeeds.
  */
-function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult): void {
+async function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult): Promise<void> {
   /** Tell and list a relation that this import did not write. */
   const leaveOut = (item: string, { line, option, name }: OpenLink, reason: string): void => {
     const text = `Row ${line}: ${{ "--parent": "parent", "--blocked-by": "blocked_by", "--dep": "blocker" }[option]} ${name} of ${item} was not written: ${reason}`.replaceAll("\0", "\\0");
     console.error(text);
     result.relationsLeftOut.push(text);
   };
-  let open = links.open().map(({ item, links: all }) => {
-    const { write, leftOut } = chooseLinks(all, all.some(({ option, value }) => option === "--dep" && value) ? readBlockers(pmRoot, item) : []);
+  let open: { item: string; links: OpenLink[] }[] = [];
+  for (const { item, links: all } of links.open()) {
+    const { write, leftOut } = chooseLinks(all, all.some(({ option, value }) => option === "--dep" && value) ? await readBlockers(pmRoot, item) : []);
     for (const [link, reason] of leftOut) leaveOut(item, link, reason);
-    return { item, links: write };
-  }).filter(({ links: left }) => left.length);
+    if (write.length > 0) open.push({ item, links: write });
+  }
   /** Update an item and return why pm refused it. Without an exit status nobody knows what was written. */
-  const refusal = (item: string, some: OpenLink[]): string | undefined => {
+  const refusal = async (item: string, some: OpenLink[]): Promise<string | undefined> => {
     const values = some.flatMap(({ option, value }) => [option, option === "--dep" ? `id=${value},kind=blocked_by,source_kind=csv` : value!]);
     // A value with a NUL byte can be no argument, and the call throws.
     try {
-      const update = spawnPm(["--path", pmRoot, "update", item, ...values], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+      const update = await callPm(["--path", pmRoot, "update", item, ...values], pmListMaxBuffer());
       return refusalReason(update, describePmNullStatus(update, "update"));
     } catch (error) { return (error as Error).message; }
   };
   for (let before = Infinity; open.length;) {
     const reasons = new Map<OpenLink, string>();
-    open = open.map((entry) => {
-      if (entry.links.length > 1 && refusal(entry.item, entry.links) === undefined) return { ...entry, links: [] };
-      return { ...entry, links: entry.links.filter((link) => {
-        const reason = refusal(entry.item, [link]);
+    for (const entry of open) {
+      if (entry.links.length > 1 && await refusal(entry.item, entry.links) === undefined) { entry.links = []; continue; }
+      for (const link of entry.links) {
+        const reason = await refusal(entry.item, [link]);
         if (reason !== undefined) reasons.set(link, reason);
-        return reason !== undefined;
-      }) };
-    }).filter(({ links: left }) => left.length);
+      }
+      entry.links = entry.links.filter((link) => reasons.has(link));
+    }
+    open = open.filter(({ links: left }) => left.length);
     if (reasons.size >= before) {
       for (const { item, links: left } of open) for (const link of left) leaveOut(item, link, reasons.get(link)!);
       return;
@@ -1584,26 +1592,26 @@ function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportResult):
 }
 
 /** The blockers that an item has now, or nothing when it cannot be read. */
-function readBlockers(pmRoot: string, id: string, spawn: PmSpawn = spawnPm): string[] | undefined {
-  const { status, stdout } = spawn(["--path", pmRoot, "get", id, "--json", "--full"], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+async function readBlockers(pmRoot: string, id: string, call: typeof callPm = callPm): Promise<string[] | undefined> {
+  const { status, stdout } = await call(["--path", pmRoot, "get", id, "--json", "--full"], pmListMaxBuffer());
   return status === 0 ? blockersOf((JSON.parse(stdout) as { item: PmItem }).item) : undefined;
 }
 
 /** Process one complete in-memory row set through the shared mutation core. */
-function processImportRows(
+async function processImportRows(
   pmRoot: string,
   dataRows: string[][],
   headers: string[],
   opts: CsvImportOptions,
   result: ImportResult,
-): void {
+): Promise<void> {
   const keyIndex = opts.keyField ? loadKeyIndex(pmRoot) : new Map<string, string>();
   const links = new FileLinks(dataRows.map((row) => row[headers.indexOf("id")]?.trim() ?? ""));
   for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex++) {
     const lineNo = opts.skipHeaders ? rowIndex + 1 : rowIndex + 2;
-    processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result, links);
+    await processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result, links);
   }
-  writeOpenLinks(pmRoot, links, result);
+  await writeOpenLinks(pmRoot, links, result);
 }
 
 /**
@@ -1644,14 +1652,14 @@ async function importCSV(pmRoot: string, filePath: string, opts: CsvImportOption
   }
   if (opts.atomic) return importCSVAtomic(pmRoot, filePath, opts);
   if (opts.stream) return importCSVStreaming(pmRoot, filePath, opts);
-  return Promise.resolve(importCSVInMemory(pmRoot, filePath, opts));
+  return importCSVInMemory(pmRoot, filePath, opts);
 }
 
 /**
  * In-memory import: reads the full file, resolves the header map, and processes
  * every data row. Used when `--stream` is not set (the default).
  */
-function importCSVInMemory(pmRoot: string, filePath: string, opts: CsvImportOptions): ImportResult {
+async function importCSVInMemory(pmRoot: string, filePath: string, opts: CsvImportOptions): Promise<ImportResult> {
   const { dataRows, result, resolvedHeaders } = prepareInMemoryImport(filePath, opts);
   if (!resolvedHeaders) return result;
 
@@ -1659,19 +1667,19 @@ function importCSVInMemory(pmRoot: string, filePath: string, opts: CsvImportOpti
   // that labels an existing key as a create is not a truthful preview.
   result.fieldMapWarnings = resolvedHeaders.fieldMapWarnings;
   result.autoMappings = resolvedHeaders.autoMappings;
-  processImportRows(pmRoot, dataRows, resolvedHeaders.headers, opts, result);
+  await processImportRows(pmRoot, dataRows, resolvedHeaders.headers, opts, result);
   return result;
 }
 
 /** Import an already captured table through the existing mapping, upsert and mutation core.
  * Callers own structural/strict validation; this entry never rereads a mutable input file.
  */
-export function importParsedCSV(pmRoot: string, table: string[][], opts: Pick<CsvImportOptions, "delimiter" | "fieldMap" | "dryRun" | "keyField">): ImportResult {
+export async function importParsedCSV(pmRoot: string, table: string[][], opts: Pick<CsvImportOptions, "delimiter" | "fieldMap" | "dryRun" | "keyField">): Promise<ImportResult> {
   const resolved = resolveImportHeaders(table[0], opts);
   const result = createImportResult();
   result.fieldMapWarnings = resolved.fieldMapWarnings;
   result.autoMappings = resolved.autoMappings;
-  processImportRows(pmRoot, table.slice(1), resolved.headers, opts, result);
+  await processImportRows(pmRoot, table.slice(1), resolved.headers, opts, result);
   return result;
 }
 
@@ -1866,9 +1874,7 @@ function csvAppliedIndex(items: readonly Pick<PmItem, "id" | "tags">[], rowMarke
  * on items that still exist and are not already closed (closing a closed item
  * is a pm error).
  *
- * Tier-2 read: this single-item lookup stays a `pm get` subprocess (the SDK's
- * status lives on item metadata, not the located document, and converting it
- * would push `async` through the whole sync import graph). It now caps stdout
+ * Outside of a pm command this lookup starts a `pm get` process. It caps stdout
  * at {@link pmListMaxBuffer} and routes a buffer overrun through
  * {@link assertPmOutputFit} as a hard, named error. Previously an overrun left
  * `status: null`, which `status !== 0` mapped onto `undefined` — i.e. a
@@ -1877,11 +1883,8 @@ function csvAppliedIndex(items: readonly Pick<PmItem, "id" | "tags">[], rowMarke
  * non-zero exit (item truly absent, or a failed lookup such as the
  * `fake-get-fail` regression) still returns `undefined` unchanged.
  */
-function itemStatus(pmRoot: string, id: string, spawn: PmSpawn = spawnPm): ItemStatus | undefined {
-  const r = spawn(["--path", pmRoot, "get", id, "--json"], {
-    encoding: "utf-8",
-    maxBuffer: pmListMaxBuffer(),
-  });
+async function itemStatus(pmRoot: string, id: string, call: typeof callPm = callPm): Promise<ItemStatus | undefined> {
+  const r = await call(["--path", pmRoot, "get", id, "--json"], pmListMaxBuffer());
   assertPmOutputFit(r, "get");
   if (r.status !== 0) return undefined;
   try {
@@ -1897,9 +1900,9 @@ function itemStatus(pmRoot: string, id: string, spawn: PmSpawn = spawnPm): ItemS
  * remaining best-effort sweep. `undefined` deliberately means either absent or
  * unverified; neither is positive evidence that an open item became closed.
  */
-function compensationItemStatus(pmRoot: string, id: string): ItemStatus | undefined {
+async function compensationItemStatus(pmRoot: string, id: string): Promise<ItemStatus | undefined> {
   try {
-    return itemStatus(pmRoot, id);
+    return await itemStatus(pmRoot, id);
   } catch {
     return undefined;
   }
@@ -1928,27 +1931,25 @@ function compensationItemStatus(pmRoot: string, id: string): ItemStatus | undefi
  * the real danger; here the danger is aborting a best-effort rollback mid-sweep
  * and leaving every later applied create un-compensated.
  */
-function compensateCreate(
+async function compensateCreate(
   pmRoot: string,
   id: string,
   markers: readonly string[] = [],
   reason: string = "atomic csv import rolled back",
-): void {
+): Promise<void> {
   // A failed status lookup is a no-op for this row and must never abort the
   // sweep over the remaining applied creates. The item remains marked for
   // reconciliation when it still exists.
-  const status = compensationItemStatus(pmRoot, id);
+  const status = await compensationItemStatus(pmRoot, id);
   if (status === undefined) return; // absent or unverified; never invent closure
   if (status !== "closed") {
     // Compensation records the rollback outcome through the normal close contract.
-    const closeResult = spawnPm(csvCloseArgs(pmRoot, id, reason, "The failed CSV import leaves no active created item.", "Closing the created item as CSV import compensation."),
-      { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
-    );
+    const closeResult = await callPm(csvCloseArgs(pmRoot, id, reason, "The failed CSV import leaves no active created item.", "Closing the created item as CSV import compensation."), pmListMaxBuffer());
     if (closeResult.status !== 0) {
       // A non-zero receipt is not proof either way: the close may have persisted
       // before its receipt failed. Re-read the item and clean markers only with
       // exact terminal evidence; otherwise retain identity for reconciliation.
-      const postCloseStatus = compensationItemStatus(pmRoot, id);
+      const postCloseStatus = await compensationItemStatus(pmRoot, id);
       if (postCloseStatus !== "closed") {
         console.error(`atomic import: compensation close failed for ${id}: ${closeResult.stderr?.trim() || closeResult.stdout?.trim()}`);
         return;
@@ -1956,9 +1957,7 @@ function compensateCreate(
     }
   }
   if (markers.length > 0) {
-    const markerCleanup = spawnPm(["--path", pmRoot, "update", id, "--remove-tags", markers.join(","), ...mutationScopeArguments({}, "patch")],
-      { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
-    );
+    const markerCleanup = await callPm(["--path", pmRoot, "update", id, "--remove-tags", markers.join(","), ...mutationScopeArguments({}, "patch")], pmListMaxBuffer());
     if (markerCleanup.status !== 0) {
       console.error(`atomic import: compensation marker cleanup failed for ${id}: ${markerCleanup.stderr?.trim() || markerCleanup.stdout?.trim()}`);
     }
@@ -1994,7 +1993,7 @@ async function importCSVAtomicInternal(
   if (opts.dryRun && opts.admission === undefined) {
     const existing = await loadAtomicBindings(pmRoot, deriveTransactionId(resolve(filePath), fingerprintContent(rawHeaders, dataRows)));
     if (existing.status === "compensating") throw new CommandError("Pending atomic compensation must be recovered with the original import options before previewing new work; dry-run did not modify the journal.", EXIT_CODE.USAGE);
-    processImportRows(pmRoot, dataRows, resolvedHeaders.headers, opts, result);
+    await processImportRows(pmRoot, dataRows, resolvedHeaders.headers, opts, result);
     return result;
   }
 
@@ -2231,11 +2230,11 @@ async function importCSVAtomicInternal(
         return appliedId;
       }
       if (row.isUpdate) {
-        upsertUpdate(pmRoot, row.existingId!, row.parsed, opts.source, ownershipTags, `${rowTag}:apply`);
+        await upsertUpdate(pmRoot, row.existingId!, row.parsed, opts.source, ownershipTags, `${rowTag}:apply`);
         appliedId = row.existingId!;
         return row.existingId!;
       }
-      const newId = upsertCreate(
+      const newId = await upsertCreate(
         pmRoot,
         row.parsed,
         opts.keyField ? row.keyValue : undefined,
@@ -2273,7 +2272,7 @@ async function importCSVAtomicInternal(
             status, closeReason: "Atomic CSV import rolled back", author, message: `${rowTag}:compensate` }, "patch"), removeTags: [rowTag, ownershipTag] };
           await targets.revision(id, "owned", rowTag);
           await updateNativeCsv(id, options, { pmRoot });
-        } else compensateCreate(pmRoot, id, [rowTag, ownershipTag]);
+        } else await compensateCreate(pmRoot, id, [rowTag, ownershipTag]);
       }
       })));
     };
@@ -2365,7 +2364,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
   const linksFor = (): FileLinks => new FileLinks(headers.includes("id") ? undefined : []);
   let links = linksFor();
 
-  await streamCSVFile(filePath, opts.delimiter, opts.encoding ?? "utf-8", (row: string[]) => {
+  await streamCSVFile(filePath, opts.delimiter, opts.encoding ?? "utf-8", async (row: string[]) => {
     logicalRowIndex++;
     // Skip fully-empty rows (mirrors the in-memory filter).
     if (!row.some((f) => f.trim() !== "")) return;
@@ -2382,9 +2381,9 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
     }
 
     const lineNo = logicalRowIndex;
-    processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result, links);
+    await processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result, links);
   });
-  writeOpenLinks(pmRoot, links, result);
+  await writeOpenLinks(pmRoot, links, result);
 
   return result;
 }
@@ -2491,13 +2490,13 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
  * An id-less successful receipt is therefore a hard error for every status,
  * never a silent successful import.
  */
-function upsertCreate(
+async function upsertCreate(
   pmRoot: string,
   p: ParsedRow,
   keyValue?: string,
   source?: string,
   extraTags?: string[],
-): string {
+): Promise<string> {
   const tags = [...p.tags];
   // Encode the lower-cased key so the stored tag matches the lookup index
   // regardless of pm's tag case-folding (see normalizeKeyValue).
@@ -2518,7 +2517,7 @@ function upsertCreate(
   if (createStatus !== "open") args.push(...closing.reason);
   if (tags.length > 0) args.push("--tags", tags.join(","));
 
-  const r = spawnPm(args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+  const r = await callPm(args, pmListMaxBuffer());
   // Parse the id BEFORE any status check. `pm create` is a WRITE: by the time
   // spawnSync returns it may have ALREADY persisted the item, even if its
   // receipt then overran the buffer (status null). Asserting before the parse
@@ -2560,9 +2559,7 @@ function upsertCreate(
     // and the real resulting state (closed, or still-open with the close's
     // failure cause), so the operator never stops looking for an open orphan.
     if (id) {
-      const rc = spawnPm(csvCloseArgs(pmRoot, id, "csv import create overran its receipt buffer; closing the orphaned created item", "The failed CSV create leaves no active orphan.", "Closing the identified created item after its receipt failed."),
-        { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
-      );
+      const rc = await callPm(csvCloseArgs(pmRoot, id, "csv import create overran its receipt buffer; closing the orphaned created item", "The failed CSV create leaves no active orphan.", "Closing the identified created item after its receipt failed."), pmListMaxBuffer());
       const createCause = describePmNullStatus(r, "create");
       if (rc.status === 0) {
         throw new CommandError(
@@ -2593,9 +2590,7 @@ function upsertCreate(
     );
   }
   if (p.status === "closed") {
-    const cr = spawnPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day],
-      { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
-    );
+    const cr = await callPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day], pmListMaxBuffer());
     // Deliberately NO assertPmOutputFit(cr, "close") here: a null close status
     // (receipt overrun or a signal kill) must route INTO the compensation branch
     // below rather than bypass it. The close may have persisted before its
@@ -2606,7 +2601,7 @@ function upsertCreate(
       // Compensate (close) the orphan so a verified cleanup leaves no open item
       // that a retry without --key-field could duplicate.
       // Compensation supplies explicit rollback outcome fields for strict closure.
-      compensateCreate(
+      await compensateCreate(
         pmRoot,
         id,
         [],
@@ -2619,7 +2614,7 @@ function upsertCreate(
       // is NOT evidence of success. Treating it as such would report a possibly
       // still-open orphan as compensated, and a retry without --key-field would
       // then duplicate it: exactly the leak this branch exists to prevent.
-      const compensatedStatus = itemStatus(pmRoot, id);
+      const compensatedStatus = await itemStatus(pmRoot, id);
       if (compensatedStatus !== "closed") {
         const state =
           compensatedStatus === undefined
@@ -2663,14 +2658,14 @@ const isTerminal = (status: ItemStatus | undefined): boolean => status === "clos
  * prior field values. Atomic imports journal those values before calling this
  * helper and compensate from them; non-atomic imports report failures by id.
  */
-function upsertUpdate(
+async function upsertUpdate(
   pmRoot: string,
   id: string,
   p: ParsedRow,
   source?: string,
   extraTags?: string[],
   historyMessage?: string,
-): void {
+): Promise<void> {
   const args = ["--path", pmRoot, "update", id, "--title", p.title];
   appendMutableItemArgs(args, p, true);
   if (historyMessage) args.push("--message", historyMessage);
@@ -2680,7 +2675,7 @@ function upsertUpdate(
   if (extraTags && extraTags.length > 0) addTags.push(...extraTags);
   if (addTags.length > 0) args.push("--add-tags", addTags.join(","));
   const ends = isTerminal(p.status), asks = ends || (!p.status && (p.close_reason ?? p.completed_at) !== undefined);
-  const before = asks ? itemStatus(pmRoot, id) : undefined;
+  const before = asks ? await itemStatus(pmRoot, id) : undefined;
   if (asks && before === undefined) throw new Error(`the status of item ${id} could not be read; nothing was written for this row.`);
   const closes = p.status === "closed" && before !== "closed";
   const closing = closingArguments(p, p.status ?? before);
@@ -2694,7 +2689,7 @@ function upsertUpdate(
     args.push(...closing.day);
   }
 
-  const r = spawnPm(args, { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+  const r = await callPm(args, pmListMaxBuffer());
   // `pm update` is a WRITE: a null status (receipt overrun or a signal kill)
   // means the mutation may already have been applied to the item, so the
   // failure must carry the item id and state that explicitly — matching the
@@ -2720,7 +2715,7 @@ function upsertUpdate(
   // effect too — the close, like the update, is a single non-atomic subprocess.
   if (closes) {
     const reopened = before === "canceled" ? " It was canceled before and may be open now." : "";
-    const cr = spawnPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...closing.day, ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], { encoding: "utf-8", maxBuffer: pmListMaxBuffer() });
+    const cr = await callPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV update with source status closed.", "CSV fields updated; applying the source status closed."), ...closing.day, ...(historyMessage ? ["--message", historyMessage.replace(/:apply$/, ":close")] : [])], pmListMaxBuffer());
     if (cr.status === null) {
       throw new CommandError(
         `${describePmNullStatus(cr, "close")}. The update for item ${id} was applied, but the close may already have been applied too — verify the item by id before retrying.${reopened}`,
@@ -3281,7 +3276,8 @@ export default {
   name: "pm-csv",
   version: "2026.12.29",
 
-  activate(api: ExtensionApi) {
+  activate(host: ExtensionApi) {
+    const api = withRunningClient(host);
     registerTableSchemaCommands(api);
     registerJoinCommands(api);
     registerAdmissionCommand(api);

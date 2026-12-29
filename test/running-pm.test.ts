@@ -8,6 +8,8 @@ import { test } from "node:test";
 import { runningPm } from "../running-pm.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
+/** Five minutes for a command, and more on a machine that is known to be slow. */
+const LIMIT_MS = 300_000 * Number(process.env.PM_TEST_TIME_SCALE ?? 1);
 // The launcher follows links, as an isolated dependency store has them.
 const CLI = realpathSync(join(ROOT, "node_modules", "@unbrained", "pm-cli", "dist", "cli.js"));
 
@@ -28,12 +30,12 @@ test("the installed package reads and writes with the running pm", { skip: proce
   const outside = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("PM_")));
   /** Run the pm of this package while another one comes first on the PATH. */
   const pm = (...args: string[]): string => {
-    const run = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: "utf8", timeout: 120_000, env: { ...outside, HOME: root, PATH: `${bin}${delimiter}${process.env.PATH}`, PM_AUTHOR: "fixture", PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1", GIT_CEILING_DIRECTORIES: tmpdir() } });
+    const run = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: "utf8", timeout: LIMIT_MS, env: { ...outside, HOME: root, PATH: `${bin}${delimiter}${process.env.PATH}`, PM_AUTHOR: "fixture", PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1", GIT_CEILING_DIRECTORIES: tmpdir() } });
     assert.equal(run.status, 0, `${args.join(" ")}: ${run.stderr}${run.stdout}`);
     return run.stdout;
   };
   pm("init", "own", "--defaults", "--agent-guidance", "skip", "--no-merge-fence");
-  const [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], { cwd: ROOT, encoding: "utf8", timeout: 120_000 })) as { filename: string }[];
+  const [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], { cwd: ROOT, encoding: "utf8", timeout: LIMIT_MS })) as { filename: string }[];
   pm("package", "install", join(root, packed!.filename), "--project");
   writeFileSync(join(root, "rows.csv"), "title,type,status,close_reason\nBuy soil,Task,open,\nOld idea,Task,closed,Not needed\n");
   pm("csv", "import", "rows.csv");
