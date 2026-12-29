@@ -2609,7 +2609,7 @@ async function upsertCreate(
   if (dayRefused) {
     // A transaction writes a row once, or a run that breaks off here could neither finish nor undo it safely.
     if (extraTags === undefined) await storeOwnEndDay(pmRoot, id, p.title, day);
-    else console.error(`Item ${id} ('${p.title}') has no completed_at: this version of pm takes the day of a new item only for the status closed. Set it with: pm update ${id} --completed-at ${day}`);
+    else console.error(`Item ${id} ('${p.title}') has no completed_at: this version of pm takes the day of a new item only for the status closed. Set it with: pm --path ${JSON.stringify(pmRoot)} update ${id} --completed-at ${day}`);
   }
   if (p.status === "closed") {
     const cr = await callPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day], pmListMaxBuffer());
