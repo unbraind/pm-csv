@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Import and export work with the first pm on the PATH instead of the running one ([pm-csv-running-pm](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-running-pm.toon))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Added
