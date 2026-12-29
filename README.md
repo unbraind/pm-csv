@@ -414,8 +414,10 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
 
 With an admitted plan, pm 2026.12.25 and older refuse to close an item that was canceled, before anything is written.
-Update pm, reopen the item first, or import without a plan. With pm 2026.12.29 and older, such a plan also leaves
-out the day of completion of a new item in a finished status of your own.
+Update pm, reopen the item first, or import without a plan.
+
+With pm 2026.12.29 and older, `--atomic` leaves out the day of completion of a new item in a finished status of your own,
+because these versions take the day only in a second step. An import without `--atomic` writes it.
 
 ### Hierarchy and blockers
 

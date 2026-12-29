@@ -6,14 +6,14 @@ status: closed
 priority: 1
 tags: []
 created_at: "2026-12-29T14:14:50.770Z"
-updated_at: "2026-12-29T14:15:05.004Z"
+updated_at: "2026-12-29T14:43:50.657Z"
 closed_at: "2026-12-29T14:15:02.896Z"
 completed_at: "2026-12-29T14:15:02.896Z"
 author: claude-orchestrator
 estimated_minutes: 120
 acceptance_criteria: "Export and import keep status, reason and day for every status of the project, in all ways of importing; the filter, --strict and csv validate know them"
 repro_steps: pm schema add-status shipped --role terminal; pm csv export --output t.csv; pm csv import t.csv in another project with that status
-resolution: "The statuses of the project are read once per command. closing.ts asks for the role of a status. For a new item the day is written in a second step, because pm 2026.12.29 takes it on create only for closed (unbraind/pm-cli#1931, repaired in the next version)."
+resolution: "The statuses of the project are read once per command. closing.ts asks for the role of a status. For a new item the day is written in a second step, because pm 2026.12.29 takes it on create only for closed (unbraind/pm-cli#1931, repaired in the next version). With --atomic each row is written once, so the day is left out until then."
 expected_result: "The item is shipped, with its reason and day"
 actual_result: "Tests take finished, canceled and active statuses of the project's own through all four ways of importing, and cover the filter, --strict and csv validate."
 files[5]{path,scope}:

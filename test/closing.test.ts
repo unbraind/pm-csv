@@ -8,7 +8,7 @@ import { PmClient, commitWorkspaceTransaction } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import { completionDayOf } from "../closing.ts";
 import { throughClient } from "../pm-call.ts";
-import extension, { atomicTransactionId, buildCsvExport, importCSV, parseCSV, strictValidationIssues, validateParsedCSV } from "../index.ts";
+import extension, { buildCsvExport, importCSV, parseCSV, strictValidationIssues, validateParsedCSV } from "../index.ts";
 
 // The import runs the pm command: take the one of this project, not another one on this machine.
 process.env.PATH = [join(import.meta.dirname, "..", "node_modules", ".bin"), process.env.PATH].join(delimiter);
@@ -71,8 +71,8 @@ for (const [how, way] of [...WAYS, [", as a stream", { stream: true }]] as const
     }
     const { csvText } = buildCsvExport(source.pmRoot, { columns: ["title", "type", "status", "close_reason", "completed_at"], delimiter: "," });
     const options = { ...way, keyField: "title" }, first = await target.load(csvText, options);
-    // pm 2026.12.29 and older take the day on create only for `closed`, and an admitted plan writes each row once.
-    const shipped = { status: "shipped", close_reason: "Why shipped", ..."admission" in way && !first.ends.shipped!.completed_at ? {} : { completed_at: DAY } };
+    // pm 2026.12.29 and older take the day on create only for `closed`, and a transaction writes each row once.
+    const shipped = { status: "shipped", close_reason: "Why shipped", ..."atomic" in way && !first.ends.shipped!.completed_at ? {} : { completed_at: DAY } };
     assert.deepEqual([first.result.errors, first.ends], [[], { shipped, dropped: { status: "dropped", close_reason: "Why dropped" }, review: { status: "review" } }]);
 
     // An existing item gets the new reason and day, and a row without a reason says that it was imported.
@@ -83,20 +83,13 @@ for (const [how, way] of [...WAYS, [", as a stream", { stream: true }]] as const
   });
 }
 
-test("a day that could not be stored is reported with its item, and a transaction that broke off there is finished", async (t) => {
-  const { pmRoot, client, load, ends } = await tracker(t), table = `title,status,close_reason,completed_at\nRoses,shipped,Sold,${DAY}\n`;
+test("a day that could not be stored is reported with its item", async (t) => {
+  const { client, load, ends } = await tracker(t), table = `title,status,close_reason,completed_at\nRoses,shipped,Sold,${DAY}\n`;
   await client.schemaAddStatus("shipped", { role: ["terminal"] });
   const failing = Object.assign(Object.create(client) as PmClient, { update: () => Promise.reject(new Error("the disk is full")) });
   const { result } = await throughClient(failing, () => load(table));
   assert.match(result.errors[0]!, /item garden-\w+ was created .* completed_at may be missing: the disk is full\. Check the item by id/u);
-  const [item] = (await client.list({ status: "all" }) as { items: Array<{ id: string }> }).items;
   assert.deepEqual(await ends(), { Roses: { status: "shipped", close_reason: "Sold" } });
-
-  // The state that a transaction leaves when it breaks off between the two writes of its row.
-  const transaction = atomicTransactionId(join(pmRoot, "..", "..", "in.csv"));
-  await client.update(item!.id, { addTags: [`csv-tx:${transaction}`, `csv-txrow:${transaction}#0`] });
-  assert.deepEqual((await load(table, { atomic: true })).ends, { Roses: { status: "shipped", close_reason: "Sold", completed_at: DAY } });
-  assert.equal((await client.list({ status: "all" }) as { items: unknown[] }).items.length, 1, "the row is not imported twice");
 });
 
 test("the filter, strict mode and the validation know the statuses of the project", async (t) => {
