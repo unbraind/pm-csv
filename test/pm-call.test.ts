@@ -32,7 +32,8 @@ async function stored(t: { after(fn: () => void): void }, native: boolean, strea
   const bin = join(root, "bin"), calls = join(root, "calls"), path = process.env.PATH;
   mkdirSync(bin);
   writeFileSync(calls, "");
-  writeFileSync(join(bin, "pm"), `#!/bin/sh\necho call >> '${calls}'\nexec '${process.execPath}' '${CLI}' "$@"\n`);
+  const [log, node, cli] = [calls, process.execPath, CLI].map((name) => `'${name.replaceAll("'", "'\\''")}'`);
+  writeFileSync(join(bin, "pm"), `#!/bin/sh\necho call >> ${log}\nexec ${node} ${cli} "$@"\n`);
   chmodSync(join(bin, "pm"), 0o755);
   process.env.PATH = `${bin}${delimiter}${path}`;
   t.after(() => { process.env.PATH = path; rmSync(root, { recursive: true, force: true }); });
@@ -55,7 +56,8 @@ async function stored(t: { after(fn: () => void): void }, native: boolean, strea
 }
 
 for (const stream of [false, true]) {
-  test(`both ways store the same items${stream ? " from a stream" : ""}`, async (t) => {
+  // Windows starts no shell script by the name of pm, so nothing would be counted there.
+  test(`both ways store the same items${stream ? " from a stream" : ""}`, { skip: process.platform === "win32" }, async (t) => {
     const native = await stored(t, true, stream), spawned = await stored(t, false, stream);
     const epic = native.rows.find(({ title }) => title === "Epic two")!;
     // A process takes a single dash as a request to read the standard input and stores nothing.
