@@ -1,0 +1,26 @@
+id: pm-csv-close-canceled-item
+title: The tests expect that pm refuses to close a canceled item
+description: "Since 2026.12.26 pm closes an item that was canceled. A test and the README of the package name the old refusal for an import with an admitted plan, so the update of pm fails in CI."
+type: Issue
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-29T13:06:57.215Z"
+updated_at: "2026-12-29T13:07:05.428Z"
+closed_at: "2026-12-29T13:07:04.232Z"
+completed_at: "2026-12-29T13:07:04.232Z"
+author: claude-orchestrator
+estimated_minutes: 30
+acceptance_criteria: The tests pass with pm 2026.12.29; the README names the versions that refuse it
+repro_steps: npm i -D @unbrained/pm-cli@2026.12.29; node --test test/closing.test.ts
+resolution: The test no longer asks for the refusal and closes the canceled item in all three ways of importing. The README names 2026.12.25 and older.
+expected_result: All tests pass
+actual_result: "closing, admission, atomic and keyed tests pass with 2026.12.29. Measured with pm itself: 26, 27 and 28 close a canceled item."
+files[3]{path,scope}:
+  package.json,project
+  README.md,project
+  test/closing.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/closing.test.ts,project,claude-orchestrator,"2026-12-29T13:07:03.003Z",local_mutation,fix/pm-2026-12-29
+close_reason: "The tests expect that pm refuses to close a canceled item: repaired"
+body: ""

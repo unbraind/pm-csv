@@ -70,10 +70,6 @@ for (const [how, way] of WAYS) {
     await client.create({ title: "Corn", type: "Task", tags: "csv-key:corn" });
     // Without a status, reason and day belong only to items that ended. A canceled item can still be closed.
     const close = "title,close_reason,completed_at,status\nBeans,Found some,2026-12-04,closed\n";
-    if ("admission" in way) {
-      await assert.rejects(load(close, options), (error: Error) => /already terminal/u.test((error.cause as Error).message));
-      await client.update((await client.list({ status: "canceled" }) as { items: Array<{ id: string }> }).items[0]!.id, { status: "open" });
-    }
     const { result, ends } = await load(`${close}Roses,Planted twice,2026-12-02,\nCorn,Not yet,2026-12-02,\n`, options);
     assert.deepEqual([result.errors, result.updated], [[], 3]);
     assert.deepEqual([ends.Roses, ends.Corn, ends.Beans], [

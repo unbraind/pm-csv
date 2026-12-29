@@ -413,8 +413,8 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
 
-With an admitted plan, pm refuses to close an item that was canceled, before anything is written. Reopen it first,
-or import without a plan: that import reopens the item itself.
+With an admitted plan, pm 2026.12.25 and older refuse to close an item that was canceled, before anything is written.
+Update pm, reopen the item first, or import without a plan.
 
 ### Hierarchy and blockers
 
