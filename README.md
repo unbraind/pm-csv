@@ -416,8 +416,9 @@ All columns except `title` are optional. Round-tripping (`export` then `import -
 With an admitted plan, pm 2026.12.25 and older refuse to close an item that was canceled, before anything is written.
 Update pm, reopen the item first, or import without a plan.
 
-With pm 2026.12.29 and older, `--atomic` leaves out the day of completion of a new item in a finished status of your own,
-because these versions take the day only in a second step. An import without `--atomic` writes it.
+pm 2026.12.29 and older take the day of completion of a new item in a finished status of your own only in a second step.
+An import without `--atomic` does that. With `--atomic`, the day is left out and the item is named. An admitted plan
+leaves the day out with every version of pm.
 
 ### Hierarchy and blockers
 

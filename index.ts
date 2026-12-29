@@ -2455,16 +2455,14 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
   return options;
 }
 
-/** The day of completion of a row in a finished status of the project's own, which `pm create` of 2026.12.29 and older refuses (unbraind/pm-cli#1931). */
+/** The day of completion of a row in a finished status of the project's own. */
 const ownEndDay = (p: ParsedRow): string | undefined => p.status !== "closed" && endOf(p.status) === "closed" ? p.completed_at : undefined;
 
 /** Store that day in a second step. A failure says nothing about what was written, so the message names the item to look at. */
-async function storeOwnEndDay(pmRoot: string, id: string, p: ParsedRow): Promise<void> {
-  const day = ownEndDay(p);
-  if (day === undefined) return;
+async function storeOwnEndDay(pmRoot: string, id: string, title: string, day: string): Promise<void> {
   const result = await callPm(["--path", pmRoot, "update", id, "--completed-at", day], pmListMaxBuffer());
   if (result.status === 0) return;
-  throw new Error(`item ${id} was created for the row (title '${p.title}'), but its completed_at may be missing: ${[result.stderr, result.error].filter(Boolean).map(String).join(" ").trim()}. Check the item by id before importing the row again.`);
+  throw new Error(`item ${id} was created for the row (title '${title}'), but its completed_at may be missing: ${[result.stderr, result.error].filter(Boolean).map(String).join(" ").trim()}. Check the item by id before importing the row again.`);
 }
 
 /**
@@ -2532,7 +2530,11 @@ async function upsertCreate(
   }
   if (tags.length > 0) args.push("--tags", tags.join(","));
 
-  const r = await callPm(args, pmListMaxBuffer());
+  const day = ownEndDay(p);
+  let r = await callPm(day === undefined ? args : [...args, "--completed-at", day], pmListMaxBuffer());
+  // pm 2026.12.29 and older take the day on create only for the status `closed` and refuse before they write anything (unbraind/pm-cli#1931).
+  const dayRefused = day !== undefined && r.status !== 0 && String(r.stderr).includes("--completed-at requires the create status");
+  if (dayRefused) r = await callPm(args, pmListMaxBuffer());
   // Parse the id BEFORE any status check. `pm create` is a WRITE: by the time
   // spawnSync returns it may have ALREADY persisted the item, even if its
   // receipt then overran the buffer (status null). Asserting before the parse
@@ -2604,8 +2606,11 @@ async function upsertCreate(
       `pm create succeeded for row (title '${p.title}', source status '${p.status}') but returned no id, so the source status cannot be applied and the created item cannot be identified or safely reconciled; it may have been left as an orphan — reconcile manually`,
     );
   }
-  // A transaction writes such a row once, or a run that breaks off here could neither finish nor undo it safely.
-  if (extraTags === undefined) await storeOwnEndDay(pmRoot, id, p);
+  if (dayRefused) {
+    // A transaction writes a row once, or a run that breaks off here could neither finish nor undo it safely.
+    if (extraTags === undefined) await storeOwnEndDay(pmRoot, id, p.title, day);
+    else console.error(`Item ${id} ('${p.title}') has no completed_at: this version of pm takes the day of a new item only for the status closed. Set it with: pm update ${id} --completed-at ${day}`);
+  }
   if (p.status === "closed") {
     const cr = await callPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day], pmListMaxBuffer());
     // Deliberately NO assertPmOutputFit(cr, "close") here: a null close status

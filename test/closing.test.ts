@@ -90,6 +90,13 @@ test("a day that could not be stored is reported with its item", async (t) => {
   const { result } = await throughClient(failing, () => load(table));
   assert.match(result.errors[0]!, /item garden-\w+ was created .* completed_at may be missing: the disk is full\. Check the item by id/u);
   assert.deepEqual(await ends(), { Roses: { status: "shipped", close_reason: "Sold" } });
+
+  // A pm that takes the day with the new item needs no second step.
+  const created: unknown[] = [], newer = Object.assign(Object.create(client) as PmClient, {
+    create: ({ completedAt, ...options }: Parameters<PmClient["create"]>[0] & object) => { created.push(completedAt); return client.create(options); },
+    update: () => Promise.reject(new Error("no second step")),
+  });
+  assert.deepEqual([(await throughClient(newer, () => load(table.replace("Roses", "Peas")))).result.errors, created], [[], [DAY]]);
 });
 
 test("the filter, strict mode and the validation know the statuses of the project", async (t) => {
