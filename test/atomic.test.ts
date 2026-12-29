@@ -397,7 +397,7 @@ test("--atomic refuses an incompatible host that omits the transaction SDK", asy
   }
 });
 
-test("failed create compensation preserves transaction markers for reconciliation", () => {
+test("failed create compensation preserves transaction markers for reconciliation", async () => {
   const root = freshTracker();
   const transactionTag = "csv-tx:csv-import-reconcile";
   const rowTag = "csv-txrow:csv-import-reconcile#0";
@@ -411,7 +411,7 @@ test("failed create compensation preserves transaction markers for reconciliatio
   writeFileSync(join(root, "fake-close-fail"), "");
   const restorePm = installFakePm();
   try {
-    compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
+    await compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
     const item = listItems(root).find((candidate) => candidate.id === id);
     assert.ok(item, "the failed compensation target remains inspectable");
     assert.equal(item.status, "open", "the simulated close failure leaves the item open");
@@ -423,7 +423,7 @@ test("failed create compensation preserves transaction markers for reconciliatio
   }
 });
 
-test("failed marker cleanup leaves a closed transaction-marked item for reconciliation", () => {
+test("failed marker cleanup leaves a closed transaction-marked item for reconciliation", async () => {
   const root = freshTracker();
   const transactionTag = "csv-tx:csv-import-cleanup";
   const rowTag = "csv-txrow:csv-import-cleanup#0";
@@ -437,7 +437,7 @@ test("failed marker cleanup leaves a closed transaction-marked item for reconcil
   writeFileSync(join(root, "fake-update-fail"), "");
   const restorePm = installFakePm();
   try {
-    compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
+    await compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
     const item = listItems(root).find((candidate) => candidate.id === id);
     assert.ok(item, "the marker-cleanup target remains inspectable");
     assert.equal(item.status, "closed", "compensation closes the item before marker cleanup");
@@ -449,7 +449,7 @@ test("failed marker cleanup leaves a closed transaction-marked item for reconcil
   }
 });
 
-test("a nonzero close conflict is not treated as proof that compensation closed the item", () => {
+test("a nonzero close conflict is not treated as proof that compensation closed the item", async () => {
   const root = freshTracker();
   const transactionTag = "csv-tx:csv-import-conflict";
   const rowTag = "csv-txrow:csv-import-conflict#0";
@@ -463,7 +463,7 @@ test("a nonzero close conflict is not treated as proof that compensation closed 
   writeFileSync(join(root, "fake-close-conflict"), "");
   const restorePm = installFakePm();
   try {
-    compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
+    await compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
     const item = listItems(root).find((candidate) => candidate.id === id);
     assert.ok(item, "the conflict target remains inspectable");
     assert.equal(item.status, "open", "a nonzero close receipt does not prove closure");
@@ -475,7 +475,7 @@ test("a nonzero close conflict is not treated as proof that compensation closed 
   }
 });
 
-test("a nonzero close receipt cleans markers only after a status recheck proves closure", () => {
+test("a nonzero close receipt cleans markers only after a status recheck proves closure", async () => {
   const root = freshTracker();
   const transactionTag = "csv-tx:csv-import-race";
   const rowTag = "csv-txrow:csv-import-race#0";
@@ -489,7 +489,7 @@ test("a nonzero close receipt cleans markers only after a status recheck proves 
   writeFileSync(join(root, "fake-close-after-apply-conflict"), "");
   const restorePm = installFakePm();
   try {
-    compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
+    await compensateCreate(root, id, [rowTag, transactionTag], "test atomic compensation");
     const item = listItems(root).find((candidate) => candidate.id === id);
     assert.ok(item, "the raced compensation target remains inspectable");
     assert.equal(item.status, "closed", "the delegated close persisted before the conflict receipt");
@@ -1539,14 +1539,14 @@ for (const atomic of [false, true]) {
   });
 }
 
-test("validated compensation records rollback fields and removes markers after real closure", () => {
+test("validated compensation records rollback fields and removes markers after real closure", async () => {
   const root = freshTracker();
   enableStrictCloseValidation(root);
   try {
     const created = spawnSync("pm", ["--path", root, "create", "--title", "Rollback fields", "--tags", "csv-tx:regression", "--json"], { encoding: "utf8" });
     assert.equal(created.status, 0, created.stderr);
     const id = (JSON.parse(created.stdout) as { id: string }).id;
-    compensateCreate(root, id, ["csv-tx:regression"]);
+    await compensateCreate(root, id, ["csv-tx:regression"]);
     const item = listItems(root)[0];
     assert.equal(item.status, "closed");
     assert.equal(item.resolution, "atomic csv import rolled back");

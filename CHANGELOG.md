@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- CSV import starts a process for every row ([pm-csv-native-import](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-native-import.toon))
 - Import and export work with the first pm on the PATH instead of the running one ([pm-csv-running-pm](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-running-pm.toon))
 
 ## 2026.12.29 - 2026-12-29

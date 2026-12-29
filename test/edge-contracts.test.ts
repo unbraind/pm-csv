@@ -170,7 +170,7 @@ test("direct import and reader seams cover default options and fallback receipt 
     const untagged = completeEnvelope([{ id: "pm-untagged" }]);
     assert.equal(loadKeyIndex("unused", successfulEnvelope(untagged)).size, 0);
     assert.equal(loadAppliedByTransaction("unused", "csv-import-none", successfulEnvelope(untagged)).byRowIndex.size, 0);
-    assert.equal(itemStatus("unused", "pm-fallback", successfulEnvelope({ status: "open" })), "open");
+    assert.equal(await itemStatus("unused", "pm-fallback", () => successfulEnvelope({ status: "open" })([], { encoding: "utf-8", maxBuffer: 1 })), "open");
 
     const empty = join(root, "empty-default.csv");
     writeFileSync(empty, "", "utf8");
@@ -237,15 +237,15 @@ test("direct import and reader seams cover default options and fallback receipt 
       },
     });
     assert.equal(resumedResult.imported, 0);
-    assert.equal(itemStatus(root, resumedId), "closed");
+    assert.equal(await itemStatus(root, resumedId), "closed");
 
     const alreadyClosed = spawnSync("pm", ["--path", root, "create", "--title", "Already closed", "--json"], { encoding: "utf8" });
     assert.equal(alreadyClosed.status, 0, alreadyClosed.stderr || alreadyClosed.stdout);
     const alreadyClosedId = (JSON.parse(alreadyClosed.stdout) as { id: string }).id;
     const closed = spawnSync("pm", ["--path", root, "close", alreadyClosedId, "--validate-close", "off", "--reason", "edge test"], { encoding: "utf8" });
     assert.equal(closed.status, 0, closed.stderr || closed.stdout);
-    compensateCreate(root, alreadyClosedId);
-    assert.equal(itemStatus(root, alreadyClosedId), "closed");
+    await compensateCreate(root, alreadyClosedId);
+    assert.equal(await itemStatus(root, alreadyClosedId), "closed");
 
     writeFileSync(join(root, "settings.json"), "{}", "utf8");
     assert.deepEqual(await discoverCustomFields(root), []);
