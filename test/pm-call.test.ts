@@ -1,8 +1,8 @@
 /** Rows written through the client of the running pm are the same as rows written by a process of their own. */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { test } from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { importCSV } from "../index.ts";
@@ -21,13 +21,24 @@ r7,Parent,Epic,open,,,,,,
 /** The second time, one row gets another title and tags, and one is closed. */
 const CHANGED = ROWS.replace("r1,Epic,Epic,open,a;b", "r1,Epic two,Epic,open,b;c").replace("r2,Child,Task,in_progress", "r2,Child,Task,closed");
 
-/** Import both files into a new project and give what is stored, without what differs between two projects. */
-async function stored(t: { after(fn: () => void): void }, native: boolean, stream: boolean): Promise<unknown> {
+const CLI = resolve(import.meta.dirname, "..", "node_modules", "@unbrained", "pm-cli", "dist", "cli.js");
+
+/** What two imports stored, without what differs between two projects, and how many pm processes they started. */
+interface Stored { receipts: unknown[]; rows: { title: string; body?: unknown }[]; processes: number }
+
+/** Import both files into a new project, with the pm of this package on the PATH. */
+async function stored(t: { after(fn: () => void): void }, native: boolean, stream: boolean): Promise<Stored> {
   const root = mkdtempSync(join(tmpdir(), "csv-call-")), pmRoot = join(root, ".agents", "pm"), file = join(root, "rows.csv");
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, "bin"), calls = join(root, "calls"), path = process.env.PATH;
+  mkdirSync(bin);
+  writeFileSync(calls, "");
+  writeFileSync(join(bin, "pm"), `#!/bin/sh\necho call >> '${calls}'\nexec '${process.execPath}' '${CLI}' "$@"\n`);
+  chmodSync(join(bin, "pm"), 0o755);
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  t.after(() => { process.env.PATH = path; rmSync(root, { recursive: true, force: true }); });
   const client = new PmClient({ cwd: root, pmRoot, author: "fixture" });
   await client.init("own", { defaults: true, mergeFence: false, agentGuidance: "skip" });
-  const receipts = [];
+  const receipts: unknown[] = [];
   for (const rows of [ROWS, CHANGED]) {
     writeFileSync(file, rows);
     const { imported, updated, skipped, errors } = await throughClient(native ? client : undefined, () => importCSV(pmRoot, file, { delimiter: ",", fieldMap: {}, dryRun: false, keyField: "id", stream }));
@@ -39,21 +50,22 @@ async function stored(t: { after(fn: () => void): void }, native: boolean, strea
     title: item.title, type: item.type, status: item.status, tags: item.tags, body: item.body, close_reason: item.close_reason,
     parent: names.get(item.parent ?? ""), blocked_by: names.get(item.blocked_by ?? ""), completed: item.completed_at?.startsWith("2026-10-01"),
   })).sort((a, b) => a.title.localeCompare(b.title));
-  return { receipts, rows };
+  process.env.PATH = path;
+  return { receipts, rows, processes: readFileSync(calls, "utf8").split("\n").length - 1 };
 }
 
 for (const stream of [false, true]) {
   test(`both ways store the same items${stream ? " from a stream" : ""}`, async (t) => {
-    const started = performance.now(), native = await stored(t, true, stream) as { rows: { title: string; body?: string; tags?: string[] }[]; receipts: unknown[] };
-    const nativeMs = performance.now() - started, spawned = await stored(t, false, stream) as typeof native;
-    const processMs = performance.now() - started - nativeMs;
+    const native = await stored(t, true, stream), spawned = await stored(t, false, stream);
     const epic = native.rows.find(({ title }) => title === "Epic two")!;
     // A process takes a single dash as a request to read the standard input and stores nothing.
     assert.equal(epic.body, "-");
     epic.body = spawned.rows.find(({ title }) => title === "Epic two")!.body;
-    assert.deepEqual(native, spawned);
+    assert.deepEqual(native.rows, spawned.rows);
+    assert.deepEqual(native.receipts, spawned.receipts);
     assert.deepEqual(native.receipts, [{ imported: 6, updated: 0, skipped: 1, errors: 1 }, { imported: 0, updated: 6, skipped: 1, errors: 1 }]);
-    assert.ok(nativeMs * 2 < processMs, `${Math.round(nativeMs)} ms through the client, ${Math.round(processMs)} ms with processes`);
+    assert.equal(native.processes, 2, "one process per import, which reads the keys");
+    assert.ok(spawned.processes > 14, `${spawned.processes} processes for 14 rows`);
   });
 }
 
