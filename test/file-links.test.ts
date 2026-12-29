@@ -158,8 +158,8 @@ test("a reason is one line, whatever pm answers", () => {
   assert.equal(reason(134, "Error: out of memory\n at x\n"), "out of memory");
 });
 
-test("only blockers with an id count, each one once, and an item that cannot be read is no item without blockers", () => {
-  assert.equal(readBlockers("", "x-1", () => ({ status: 3, stdout: "", stderr: "not found", output: [], pid: 0, signal: null })), undefined);
+test("only blockers with an id count, each one once, and an item that cannot be read is no item without blockers", async () => {
+  assert.equal(await readBlockers("", "x-1", () => ({ status: 3, stdout: "", stderr: "not found", output: [], pid: 0, signal: null })), undefined);
   assert.deepEqual(blockersOf({ dependencies: null }), []);
   assert.deepEqual(blockersOf({ dependencies: [{ id: "x-1", kind: "blocked_by" }, { id: "x-1", kind: "blocked_by" }, { id: "x-3", kind: "related" }, { kind: "blocked_by" }, { id: "x-2", kind: "blocked_by" }] }), ["x-1", "x-2"]);
 });

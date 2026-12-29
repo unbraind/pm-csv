@@ -60,6 +60,7 @@ async function importBatch(
   root: string, file: string,
   instrument: (options: CommitWorkspaceTransactionOptions) => CommitWorkspaceTransactionOptions = options => options,
   built = false,
+  client: PmClient | null = new PmClient({ pmRoot: root }),
 ) {
   const harness = await createExtensionTestHarness(built ? builtExtension : sourceExtension, {
     name: "pm-csv", capabilities: ["commands", "importers", "schema"],
@@ -68,7 +69,7 @@ async function importBatch(
     const sdk = createExtensionCommandSdk(root, new PmClient({ pmRoot: root }), author);
     return await harness.runCommand({ command: "csv import", args: [file], options: { atomic: true, key: "key", source: "acceptance" },
       pmRoot: root, global: { author },
-      sdk: { ...sdk, commitWorkspaceTransaction: options => commitWorkspaceTransaction(instrument({ ...options, pmRoot: root })) },
+      sdk: { ...sdk, client: (client ?? undefined) as PmClient, commitWorkspaceTransaction: options => commitWorkspaceTransaction(instrument({ ...options, pmRoot: root })) },
     });
   } finally {
     await harness.deactivate();
@@ -333,36 +334,53 @@ process.exit(r.status ?? 1);
   return { bin, realPm };
 }
 
-/** Run a built importer in another process with transparent subprocess failures. */
-function faultedChild(root: string, file: string, mode: string) {
+/** The two ways a row is written: through the client of the running pm, or by a process of its own. */
+const WAYS = ["client", "process"] as const;
+
+/** Run a built importer in another process, with failures of the client or of the processes that write its rows. */
+function faultedChild(root: string, file: string, mode: string, way: (typeof WAYS)[number]) {
   const { bin, realPm } = installFaultPm(root);
   const script = `
 import extension from './dist/index.js';
 import { createExtensionTestHarness } from '@unbrained/pm-cli/sdk/testing';
 import { commitWorkspaceTransaction, createExtensionCommandSdk, PmClient } from '@unbrained/pm-cli/sdk';
-const [root, file] = process.argv.slice(1);
+const [root, file, mode, way] = process.argv.slice(1);
+const real = new PmClient({ pmRoot: root });
+/** Fail before or after a write, or end like a killed process. */
+const faulty = command => async (...args) => {
+  if (command === 'close' && mode === 'crash-before-close') process.kill(process.pid, 'SIGKILL');
+  if (mode === command + '-before') throw new Error('Injected failure ' + mode);
+  const result = await real[command](...args);
+  if (mode === command + '-after') throw new Error('Injected failure ' + mode);
+  return result;
+};
+const client = way === 'process' ? undefined : Object.fromEntries(['get', 'create', 'update', 'close'].map(command => [command, faulty(command)]));
 const harness = await createExtensionTestHarness(extension, { name: 'pm-csv', capabilities: ['commands','importers','schema'] });
-const sdk = createExtensionCommandSdk(root, new PmClient({ pmRoot: root }), 'csv-test');
+const sdk = createExtensionCommandSdk(root, real, 'csv-test');
 try { await harness.runCommand({ command: 'csv import', args: [file], options: { atomic: true, key: 'key' }, pmRoot: root,
-  global: { author: 'csv-test' }, sdk: { ...sdk, commitWorkspaceTransaction: options => commitWorkspaceTransaction({ ...options, pmRoot: root, lockTtlSeconds: 1 }) } }); }
+  global: { author: 'csv-test' }, sdk: { ...sdk, client, commitWorkspaceTransaction: options => commitWorkspaceTransaction({ ...options, pmRoot: root, lockTtlSeconds: 1 }) } }); }
 catch (error) { console.error(error.message); process.exitCode = 1; }
 finally { await harness.deactivate(); }
 `;
-  return spawnSync(process.execPath, ["--input-type=module", "--eval", script, root, file], {
+  return spawnSync(process.execPath, ["--input-type=module", "--eval", script, root, file, mode, way], {
     encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, CSV_REAL_PM: realPm, CSV_FAULT_MODE: mode },
     timeout: 60_000,
   });
 }
 
-test("silent real create failure still restores a preceding update exactly", async () => {
+for (const way of WAYS) test(`silent create failure of the ${way} still restores a preceding update exactly`, async () => {
   const f = await fixture();
+  const real = new PmClient({ pmRoot: f.root });
+  // pm refuses the row, and the answer is an error without a word.
+  const silent = { get: real.get.bind(real), update: real.update.bind(real), close: real.close.bind(real),
+    create: async (options: Parameters<PmClient["create"]>[0]) => { await real.create(options).catch(() => undefined); throw new Error(""); } } as unknown as PmClient;
   const { bin, realPm } = installFaultPm(f.root);
   const previous = { PATH: process.env.PATH, CSV_REAL_PM: process.env.CSV_REAL_PM, CSV_FAULT_MODE: process.env.CSV_FAULT_MODE };
   process.env.PATH = `${bin}${delimiter}${previous.PATH}`;
   process.env.CSV_REAL_PM = realPm;
   process.env.CSV_FAULT_MODE = "create-silent";
   try {
-    await assert.rejects(importBatch(f.root, f.file), /pm create failed/);
+    await assert.rejects(importBatch(f.root, f.file, options => options, false, way === "client" ? silent : null), /pm create failed/);
     assert.deepEqual(domain(await readUpdateDocument(f.root, f.id)), domain(f.before));
     const history = await readHistoryEntries(getHistoryPath(f.root, f.id), f.id);
     assert.equal(history.at(-1)?.message, `${f.marker}:compensate`);
@@ -375,11 +393,11 @@ test("silent real create failure still restores a preceding update exactly", asy
   }
 });
 
-for (const mode of ["update-before", "update-after", "close-before", "close-after"]) {
-  test(`built package subprocess failure ${mode} restores exact prior state`, async () => {
+for (const way of WAYS) for (const mode of ["update-before", "update-after", "close-before", "close-after"]) {
+  test(`built package failure ${mode} of the ${way} restores exact prior state`, async () => {
     const f = await fixture();
     try {
-      const failed = faultedChild(f.root, f.file, mode);
+      const failed = faultedChild(f.root, f.file, mode, way);
       assert.equal(failed.status, 1, failed.stderr);
       assert.match(failed.stderr, new RegExp(`Injected failure ${mode}`));
       if (mode !== "update-before") {
@@ -391,10 +409,10 @@ for (const mode of ["update-before", "update-after", "close-before", "close-afte
   });
 }
 
-test("SIGKILL between update and terminal close compensates from the original journal on restart", async () => {
+for (const way of WAYS) test(`SIGKILL between update and terminal close of the ${way} compensates from the original journal on restart`, async () => {
   const f = await fixture();
   try {
-    const killed = faultedChild(f.root, f.file, "crash-before-close");
+    const killed = faultedChild(f.root, f.file, "crash-before-close", way);
     assert.equal(killed.signal, "SIGKILL", killed.stderr);
     const partial = await readUpdateDocument(f.root, f.id);
     assert.equal(partial.metadata.priority, 3);

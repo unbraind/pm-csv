@@ -1,0 +1,29 @@
+id: pm-csv-native-import
+title: CSV import starts a process for every row
+description: "Every imported row starts a new pm process, and a closed row a second one. 20 rows took 40 to 50 seconds on a busy machine, so a file with 500 rows takes about 20 minutes. pm-beads and pm-todos write through the SDK and need 5 seconds for 100 items."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-29T09:37:58.139Z"
+updated_at: "2026-12-29T09:38:08.194Z"
+closed_at: "2026-12-29T09:38:06.999Z"
+completed_at: "2026-12-29T09:38:06.999Z"
+author: claude-orchestrator
+estimated_minutes: 240
+acceptance_criteria: "Inside a pm command the rows are written in the same process; items, history, provenance, rollback and reconciliation stay the same; without a client the import still works through processes"
+repro_steps: pm csv import rows.csv with 20 rows
+resolution: "pm-call.ts passes the same arguments either to the client that pm hands to the command or to a process, and gives the result in the shape of a process. The import path is asynchronous now. Tag lists are split like on the command line."
+expected_result: The import takes about two seconds
+actual_result: "21 tricky rows in five modes give the same items and histories as before, except that a single dash as text is kept now. 33 s became 2.3 s, 100 plain rows take 5 s. Tests import both ways and compare; the failure and kill tests run for both ways."
+files[5]{path,scope}:
+  index.ts,project
+  pm-call.ts,project
+  README.md,project
+  test/atomic-update.test.ts,project
+  test/pm-call.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/pm-call.test.ts,project,claude-orchestrator,"2026-12-29T09:38:04.846Z",local_mutation,feat/native-import
+  npm run build && node --test test/atomic-update.test.ts,project,claude-orchestrator,"2026-12-29T09:38:05.919Z",local_mutation,feat/native-import
+close_reason: "CSV import starts a process for every row: repaired"
+body: ""

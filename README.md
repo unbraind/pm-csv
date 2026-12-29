@@ -199,8 +199,8 @@ workspace writer lock and recorded in a crash-recoverable journal.
   **skips a later duplicate with a clear per-row warning** (counted in
   `skipped`), so only one item is created per new key. Rows whose key already
   exists in the tracker still update normally.
-- **Parity:** `--atomic` shells out to the same `pm create` the non-atomic path
-  uses; without `--atomic`, import output and exit codes are unchanged.
+- **Parity:** `--atomic` writes each row like the non-atomic path, through the
+  client of the running pm.
 - **Incompatible with `--stream`:** an unbounded stream cannot be committed as
   one bounded transaction, so `--atomic --stream` fails fast with a usage
   error.

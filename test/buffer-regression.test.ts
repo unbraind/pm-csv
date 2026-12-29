@@ -1,3 +1,4 @@
+import type { PmCall } from "../pm-call.ts";
 import "./support/isolated-environment.ts";
 
 import assert from "node:assert/strict";
@@ -15,7 +16,6 @@ import {
   itemStatus,
   compensateCreate,
   describePmNullStatus,
-  type PmSpawn,
 } from "../index.ts";
 import type { SpawnSyncReturns } from "node:child_process";
 
@@ -84,11 +84,11 @@ function createItem(pmRoot: string, title: string, tags: readonly string[] = [])
  * hits against Node's 1 MiB default, without committing a multi-megabyte fixture
  * or creating tens of thousands of items.
  */
-function withCappedReadBuffer<T>(cap: string, body: () => T): T {
+async function withCappedReadBuffer<T>(cap: string, body: () => T | Promise<T>): Promise<T> {
   const prev = process.env.PM_LIST_MAX_BUFFER;
   process.env.PM_LIST_MAX_BUFFER = cap;
   try {
-    return body();
+    return await body();
   } finally {
     if (prev === undefined) delete process.env.PM_LIST_MAX_BUFFER;
     else process.env.PM_LIST_MAX_BUFFER = prev;
@@ -102,7 +102,7 @@ const TX_ID = "csv-import-buftest00";
 const batchTag = `csv-tx:${TX_ID}`;
 const rowTag = (i: number) => `csv-txrow:${TX_ID}#${i}`;
 
-test("itemStatus returns the real status for an item whose `pm get` output exceeds Node's 1 MiB default", () => {
+test("itemStatus returns the real status for an item whose `pm get` output exceeds Node's 1 MiB default", async () => {
   // THE regression: itemStatus had NO maxBuffer, so it sat on Node's 1 MiB
   // default. An item whose `pm get --json` exceeds 1 MiB (a large body) left
   // `status: null`, which `status !== 0` mapped onto `undefined` — i.e. a real,
@@ -124,14 +124,14 @@ test("itemStatus returns the real status for an item whose `pm get` output excee
 
     // Default (uncapped) buffer: the raised 16 MiB cap accommodates the 2 MiB
     // body, so the real status comes back instead of a silent `undefined`.
-    const status = itemStatus(root, id);
+    const status = await itemStatus(root, id);
     assert.equal(status, "open", "the real status comes back past the old 1 MiB ceiling, not undefined");
   } finally {
     removeTreeResiliently(root);
   }
 });
 
-test("itemStatus surfaces a buffer overrun as a named error, never a silent 'item missing'", () => {
+test("itemStatus surfaces a buffer overrun as a named error, never a silent 'item missing'", async () => {
   const root = freshTracker();
   // A minimal item's `pm get --json` is ~850 B, so a 128-byte cap overruns it.
   const id = createItem(root, "Item whose get output overruns the cap");
@@ -140,9 +140,9 @@ test("itemStatus surfaces a buffer overrun as a named error, never a silent 'ite
     // error — NOT return undefined, which the compensation guard reads as
     // "item does not exist". This is the contract the oversized-body test
     // above relies on at the other end of the scale.
-    withCappedReadBuffer("128", () => {
-      assert.throws(
-        () => itemStatus(root, id),
+    await withCappedReadBuffer("128", async () => {
+      await assert.rejects(
+        itemStatus(root, id),
         // Worded for the REAL cause: a stdout overrun is reported by Node as
         // error code ENOBUFS, and the message must name the buffer and the fix
         // (narrow / raise PM_LIST_MAX_BUFFER) — never read as a silent 'item
@@ -156,7 +156,7 @@ test("itemStatus surfaces a buffer overrun as a named error, never a silent 'ite
   }
 });
 
-test("itemStatus still returns undefined for a genuinely absent item (non-zero exit, not a buffer condition)", () => {
+test("itemStatus still returns undefined for a genuinely absent item (non-zero exit, not a buffer condition)", async () => {
   // A non-zero `pm get` exit means the item is genuinely absent or unreadable —
   // that must still map to `undefined`, never to the buffer-overrun error. This
   // is the path the `fake-get-fail` compensation regression in atomic.test.ts
@@ -164,25 +164,25 @@ test("itemStatus still returns undefined for a genuinely absent item (non-zero e
   // specially.
   const root = freshTracker();
   try {
-    const status = itemStatus(root, "pm-doesnotexist0000");
+    const status = await itemStatus(root, "pm-doesnotexist0000");
     assert.equal(status, undefined, "a genuinely absent item is undefined, not a thrown error");
   } finally {
     removeTreeResiliently(root);
   }
 });
 
-test("itemStatus refuses to invent a status from malformed successful output", () => {
-  const malformed: PmSpawn = () => ({
+test("itemStatus refuses to invent a status from malformed successful output", async () => {
+  const malformed: PmCall = () => ({
     status: 0,
     stdout: "not json",
     stderr: "",
     pid: 1,
     output: [],
   }) as unknown as SpawnSyncReturns<string>;
-  assert.equal(itemStatus("unused", "pm-malformed", malformed), undefined);
+  assert.equal(await itemStatus("unused", "pm-malformed", malformed), undefined);
 });
 
-test("loadAppliedByTransaction surfaces a buffer overrun as a named error, never a silent 'nothing applied'", () => {
+test("loadAppliedByTransaction surfaces a buffer overrun as a named error, never a silent 'nothing applied'", async () => {
   const root = freshTracker();
   try {
     // Two rows already applied (stamped with this transaction's per-row markers)
@@ -196,7 +196,7 @@ test("loadAppliedByTransaction surfaces a buffer overrun as a named error, never
     // map, and a resumed atomic import silently re-imported every already-applied
     // row. The tier-2 fix routes the overrun through assertPmOutputFit as a hard,
     // named error instead.
-    withCappedReadBuffer("128", () => {
+    await withCappedReadBuffer("128", () => {
       assert.throws(
         () => loadAppliedByTransaction(root, TX_ID),
         /overran its 128-byte stdout buffer.*ENOBUFS.*PM_LIST_MAX_BUFFER/is,
@@ -269,7 +269,7 @@ function withCode(err: Error, code: string | number): Error {
   return Object.assign(err, { code });
 }
 
-test("F1: compensation tolerates an overrun in its own status lookup (no-op, sweep not aborted)", () => {
+test("F1: compensation tolerates an overrun in its own status lookup (no-op, sweep not aborted)", async () => {
   // compensateCreate calls itemStatus() to decide whether to close. itemStatus
   // now THROWS on a buffer overrun; before the F1 fix that throw propagated out
   // of compensateCreate and aborted the compensation sweep before the best-effort
@@ -280,9 +280,9 @@ test("F1: compensation tolerates an overrun in its own status lookup (no-op, swe
   const root = freshTracker();
   const id = createItem(root, "Item whose get overruns during compensation", [batchTag, rowTag(0)]);
   try {
-    withCappedReadBuffer("1", () => {
-      assert.doesNotThrow(
-        () => compensateCreate(root, id, [batchTag, rowTag(0)], "test rollback"),
+    await withCappedReadBuffer("1", async () => {
+      await assert.doesNotReject(
+        compensateCreate(root, id, [batchTag, rowTag(0)], "test rollback"),
         "an overrun in the compensation status lookup must be a no-op, not an abort that strands the remaining sweep",
       );
     });

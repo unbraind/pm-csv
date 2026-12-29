@@ -33,7 +33,7 @@ import type {
   BulkItemMutation,
   ItemStatus as NativeItemStatus,
 } from "@unbrained/pm-cli/sdk";
-import { callPm, withRunningClient } from "./pm-call.ts";
+import { callPm, withRunningClient, type PmCall } from "./pm-call.ts";
 import { spawnPm } from "./running-pm.ts";
 
 
@@ -453,7 +453,7 @@ function streamCSVFile(
   filePath: string,
   delimiter: string,
   encoding: SupportedEncoding,
-  onRow: (row: string[]) => Promise<void>,
+  onRow: (row: string[]) => unknown,
 ): Promise<void> {
   const bufEnc: BufferEncoding = encoding === "utf-8" ? "utf8" : (encoding as BufferEncoding);
 
@@ -1592,7 +1592,7 @@ async function writeOpenLinks(pmRoot: string, links: FileLinks, result: ImportRe
 }
 
 /** The blockers that an item has now, or nothing when it cannot be read. */
-async function readBlockers(pmRoot: string, id: string, call: typeof callPm = callPm): Promise<string[] | undefined> {
+async function readBlockers(pmRoot: string, id: string, call: PmCall = callPm): Promise<string[] | undefined> {
   const { status, stdout } = await call(["--path", pmRoot, "get", id, "--json", "--full"], pmListMaxBuffer());
   return status === 0 ? blockersOf((JSON.parse(stdout) as { item: PmItem }).item) : undefined;
 }
@@ -1883,7 +1883,7 @@ function csvAppliedIndex(items: readonly Pick<PmItem, "id" | "tags">[], rowMarke
  * non-zero exit (item truly absent, or a failed lookup such as the
  * `fake-get-fail` regression) still returns `undefined` unchanged.
  */
-async function itemStatus(pmRoot: string, id: string, call: typeof callPm = callPm): Promise<ItemStatus | undefined> {
+async function itemStatus(pmRoot: string, id: string, call: PmCall = callPm): Promise<ItemStatus | undefined> {
   const r = await call(["--path", pmRoot, "get", id, "--json"], pmListMaxBuffer());
   assertPmOutputFit(r, "get");
   if (r.status !== 0) return undefined;

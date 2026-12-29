@@ -27,6 +27,9 @@ const LISTS = new Set(["--unset", "--dep"]);
 /** Options that hold a list of tags in one text. */
 const TAGS = new Set(["--add-tags", "--remove-tags"]);
 
+/** Runs one pm command and gives its result in the shape of a process. */
+export type PmCall = (args: string[], maxBuffer: number) => SpawnSyncReturns<string> | Promise<SpawnSyncReturns<string>>;
+
 /** Read `--path <root> <command> [<id>] <options>` into what the client takes. */
 export function readArguments(args: readonly string[]): { command: string; id: string; options: Record<string, unknown> } {
   const command = args[2]!, options: Record<string, unknown> = {};
@@ -46,7 +49,7 @@ export function readArguments(args: readonly string[]): { command: string; id: s
  * through its client, which takes a fraction of the time of a new process and keeps the author of the command. The result
  * has the shape of a process either way, so the callers judge both alike.
  */
-export async function callPm(args: readonly string[], maxBuffer: number): Promise<SpawnSyncReturns<string>> {
+export async function callPm(args: string[], maxBuffer: number): Promise<SpawnSyncReturns<string>> {
   const client = running.getStore();
   if (client === undefined) return spawnPm(args, { encoding: "utf-8", maxBuffer });
   // No process takes a NUL byte in an argument, so no field gets one here either.
