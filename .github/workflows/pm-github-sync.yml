@@ -13,4 +13,4 @@ permissions:
   actions: write
 jobs:
   gated-sync:
-    uses: unbraind/pm-github/.github/workflows/pm-github-sync.yml@281e6c857d6939c1b879ebef9dec94e031296a4e # pm-github 2026.12.26
+    uses: unbraind/pm-github/.github/workflows/pm-github-sync.yml@9a378e3b32732db8432991a665d0cbf437bef129 # pm-github 2026.12.29
