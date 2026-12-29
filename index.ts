@@ -2208,7 +2208,8 @@ async function importCSVAtomicInternal(
       // transaction's per-row marker for THIS rowIndex. Per-row-precise, so
       // duplicate titles/keys cannot match the wrong row.
       const id = applied.byRowIndex.get(row.rowIndex);
-      if (id) return { state: "applied", result: id };
+      // A run that broke off between the two writes of a row leaves an item without its day; apply() finishes that one.
+      if (id && !(ownEndDay(row.parsed) && (await readUpdateDocument(pmRoot, id)).metadata.completed_at === undefined)) return { state: "applied", result: id };
       return { state: "pending" };
     };
     const apply = async (): Promise<WorkspaceTransactionJsonValue | undefined> => inSettingsTransaction(pmRoot, () => withSettingsFence(pmRoot, async () => {
@@ -2232,6 +2233,12 @@ async function importCSVAtomicInternal(
         await upsertUpdate(pmRoot, row.existingId!, row.parsed, opts.source, ownershipTags, `${rowTag}:apply`);
         appliedId = row.existingId!;
         return row.existingId!;
+      }
+      const begun = applied.byRowIndex.get(row.rowIndex);
+      if (begun) {
+        await storeOwnEndDay(pmRoot, begun, row.parsed);
+        appliedId = begun;
+        return begun;
       }
       const newId = await upsertCreate(
         pmRoot,
@@ -2455,6 +2462,18 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
   return options;
 }
 
+/** The day of completion of a row in a finished status of the project's own, which `pm create` of 2026.12.29 and older refuses (unbraind/pm-cli#1931). */
+const ownEndDay = (p: ParsedRow): string | undefined => p.status !== "closed" && endOf(p.status) === "closed" ? p.completed_at : undefined;
+
+/** Store that day in a second step. A failure says nothing about what was written, so the message names the item to look at. */
+async function storeOwnEndDay(pmRoot: string, id: string, p: ParsedRow): Promise<void> {
+  const day = ownEndDay(p);
+  if (day === undefined) return;
+  const result = await callPm(["--path", pmRoot, "update", id, "--completed-at", day], pmListMaxBuffer());
+  if (result.status === 0) return;
+  throw new Error(`item ${id} was created for the row (title '${p.title}'), but its completed_at may be missing: ${[result.stderr, result.error].filter(Boolean).map(String).join(" ").trim()}. Check the item by id before importing the row again.`);
+}
+
 /**
  * Create a new item, optionally carrying a csv-key provenance tag. Returns the
  * new id (empty string when `pm create` did not report one AND the row is not
@@ -2592,11 +2611,7 @@ async function upsertCreate(
       `pm create succeeded for row (title '${p.title}', source status '${p.status}') but returned no id, so the source status cannot be applied and the created item cannot be identified or safely reconciled; it may have been left as an orphan — reconcile manually`,
     );
   }
-  if (createStatus !== "open" && closing.day.length > 0) {
-    // pm 2026.12.29 and older take the day of completion on create only for the status `closed` (unbraind/pm-cli#1931).
-    const day = await callPm(["--path", pmRoot, "update", id, ...closing.day], pmListMaxBuffer());
-    if (day.status !== 0) throw new Error(`item ${id} was created for the row (title '${p.title}'), but its completed_at was not stored: ${day.stderr?.trim() || "pm update failed"}. Update the item by id instead of importing the row again.`);
-  }
+  await storeOwnEndDay(pmRoot, id, p);
   if (p.status === "closed") {
     const cr = await callPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day], pmListMaxBuffer());
     // Deliberately NO assertPmOutputFit(cr, "close") here: a null close status
