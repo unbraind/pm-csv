@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { PmClient, commitWorkspaceTransaction } from "@unbrained/pm-cli/sdk";
+import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import { completionDayOf } from "../closing.ts";
-import { buildCsvExport, importCSV, parseCSV, strictValidationIssues, validateParsedCSV } from "../index.ts";
+import extension, { buildCsvExport, importCSV, parseCSV, strictValidationIssues, validateParsedCSV } from "../index.ts";
 
 // The import runs the pm command: take the one of this project, not another one on this machine.
 process.env.PATH = [join(import.meta.dirname, "..", "node_modules", ".bin"), process.env.PATH].join(delimiter);
@@ -56,6 +57,46 @@ for (const [how, options] of WAYS) {
     assert.deepEqual((await target.load(csvText.replace("Too late", "Really too late"), { ...options, keyField: "title" })).ends.Dropped, { status: "canceled", close_reason: "Really too late" });
   });
 }
+
+for (const [how, way] of [...WAYS, [", as a stream", { stream: true }]] as const) {
+  test(`statuses of the project's own survive the export and the import${how}`, async (t) => {
+    const source = await tracker(t), target = await tracker(t);
+    for (const { client } of [source, target]) {
+      for (const [status, role] of [["shipped", ["terminal"]], ["dropped", ["terminal", "terminal_canceled"]], ["review", ["active"]]] as const) await client.schemaAddStatus(status, { role: [...role] });
+    }
+    for (const status of ["shipped", "dropped", "review"]) {
+      const { id } = (await source.client.create({ title: status, type: "Task" })).item;
+      await source.client.update(id, { status, ...(status === "review" ? {} : { closeReason: `Why ${status}` }), ...(status === "shipped" ? { completedAt: DAY } : {}) });
+    }
+    const { csvText } = buildCsvExport(source.pmRoot, { columns: ["title", "type", "status", "close_reason", "completed_at"], delimiter: "," });
+    const options = { ...way, keyField: "title" }, first = await target.load(csvText, options);
+    // pm 2026.12.29 and older take the day on create only for `closed`, and an admitted plan writes each row once.
+    const shipped = { status: "shipped", close_reason: "Why shipped", ..."admission" in way && !first.ends.shipped!.completed_at ? {} : { completed_at: DAY } };
+    assert.deepEqual([first.result.errors, first.ends], [[], { shipped, dropped: { status: "dropped", close_reason: "Why dropped" }, review: { status: "review" } }]);
+
+    // An existing item gets the new reason and day, and a row without a reason says that it was imported.
+    const next = await target.load(`title,status,close_reason,completed_at\nshipped,Shipped,Sent again,2026-12-02\nreview,shipped,,\n`, options);
+    assert.deepEqual([next.result.errors, next.result.updated], [[], 2]);
+    assert.deepEqual([next.ends.shipped, next.ends.review!.status, next.ends.review!.close_reason], [
+      { status: "shipped", close_reason: "Sent again", completed_at: "2026-12-02T00:00:00.000Z" }, "shipped", "Imported (source status: shipped)"]);
+  });
+}
+
+test("the filter, strict mode and the validation know the statuses of the project", async (t) => {
+  const { pmRoot, client, ends } = await tracker(t);
+  await client.schemaAddStatus("shipped", { role: ["terminal"] });
+  const file = join(pmRoot, "..", "table.csv"), harness = await createExtensionTestHarness(extension, { name: "pm-csv", capabilities: ["commands", "importers", "schema"] });
+  t.after(() => harness.deactivate());
+  writeFileSync(file, "title,status\nRoses,shipped\nBeans,open\n");
+  /** Run a command of the package in the project. */
+  const run = async (command: string, options: Record<string, unknown> = {}) => (await harness.runCommand({ command, args: [file], options, pmRoot, global: { json: true, author: "fixture" } })).result as Record<string, unknown>;
+  assert.equal((await run("csv validate")).rowsWithUnknownStatus, 0);
+  await run("csv import", { status: "shipped", strict: true });
+  assert.deepEqual(Object.entries(await ends()).map(([title, { status }]) => [title, status]), [["Roses", "shipped"]]);
+  writeFileSync(file, "title,status\nPeas,shiped\n");
+  assert.equal((await run("csv validate")).rowsWithUnknownStatus, 1);
+  await assert.rejects(run("csv import", { strict: true }), /unknown status/u);
+});
 
 for (const [how, way] of WAYS) {
   test(`a keyed import changes reason and day of an item that ended, and leaves them alone when the cells are empty${how}`, async (t) => {

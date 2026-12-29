@@ -6,7 +6,7 @@ import { basename, resolve } from "node:path";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
 import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
-import { captureSettings, inSettingsTransaction, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withSettings, withSettingsFence } from "./settings-snapshot.ts";
+import { captureSettings, inSettingsTransaction, endOf, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withStatuses, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { SettingsSnapshot } from "./settings-snapshot.ts";
 
 import { importLineage, writeLineageBundle, LineageRefusal } from "./lineage.ts";
@@ -1650,9 +1650,8 @@ async function importCSV(pmRoot: string, filePath: string, opts: CsvImportOption
       ),
     );
   }
-  if (opts.atomic) return importCSVAtomic(pmRoot, filePath, opts);
-  if (opts.stream) return importCSVStreaming(pmRoot, filePath, opts);
-  return importCSVInMemory(pmRoot, filePath, opts);
+  const run = opts.atomic ? importCSVAtomic : opts.stream ? importCSVStreaming : importCSVInMemory;
+  return withStatuses(pmRoot, () => run(pmRoot, filePath, opts));
 }
 
 /**
@@ -1679,7 +1678,7 @@ export async function importParsedCSV(pmRoot: string, table: string[][], opts: P
   const result = createImportResult();
   result.fieldMapWarnings = resolved.fieldMapWarnings;
   result.autoMappings = resolved.autoMappings;
-  await processImportRows(pmRoot, table.slice(1), resolved.headers, opts, result);
+  await withStatuses(pmRoot, () => processImportRows(pmRoot, table.slice(1), resolved.headers, opts, result));
   return result;
 }
 
@@ -2450,7 +2449,8 @@ function nativeCsvOptions(p: ParsedRow, settings: PmSettings, update: boolean, k
     // An item that ended already keeps its reason when the cell is empty.
     const reason = p.close_reason ?? (status === before ? undefined : importCloseReason(status, source));
     if (reason !== undefined) options.closeReason = reason;
-    if (p.completed_at && status === registry.close_status) options.completedAt = p.completed_at;
+    // pm 2026.12.29 and older refuse the day on create for a finished status of the project's own (unbraind/pm-cli#1931).
+    if (p.completed_at && (status === registry.close_status || (update && endOf(status) === "closed"))) options.completedAt = p.completed_at;
   }
   return options;
 }
@@ -2514,7 +2514,10 @@ async function upsertCreate(
   const closing = closingArguments(p, p.status);
   const args = ["--path", pmRoot, "create", "--title", p.title, "--status", createStatus, "--json"];
   appendMutableItemArgs(args, p, false);
-  if (createStatus !== "open") args.push(...closing.reason);
+  if (createStatus !== "open") {
+    // Like a closed row, one in a finished status of the project's own says that it was imported when it gives no reason.
+    args.push(...(closing.reason.length === 0 && endOf(createStatus) === "closed" ? ["--close-reason", importCloseReason(createStatus, source)] : closing.reason));
+  }
   if (tags.length > 0) args.push("--tags", tags.join(","));
 
   const r = await callPm(args, pmListMaxBuffer());
@@ -2589,6 +2592,11 @@ async function upsertCreate(
       `pm create succeeded for row (title '${p.title}', source status '${p.status}') but returned no id, so the source status cannot be applied and the created item cannot be identified or safely reconciled; it may have been left as an orphan — reconcile manually`,
     );
   }
+  if (createStatus !== "open" && closing.day.length > 0) {
+    // pm 2026.12.29 and older take the day of completion on create only for the status `closed` (unbraind/pm-cli#1931).
+    const day = await callPm(["--path", pmRoot, "update", id, ...closing.day], pmListMaxBuffer());
+    if (day.status !== 0) throw new Error(`item ${id} was created for the row (title '${p.title}'), but its completed_at was not stored: ${day.stderr?.trim() || "pm update failed"}. Update the item by id instead of importing the row again.`);
+  }
   if (p.status === "closed") {
     const cr = await callPm([...csvCloseArgs(pmRoot, id, p.close_reason ?? importCloseReason("closed", source), "Persist the imported CSV row with source status closed.", "CSV fields imported; applying the source status closed."), ...closing.day], pmListMaxBuffer());
     // Deliberately NO assertPmOutputFit(cr, "close") here: a null close status
@@ -2632,9 +2640,6 @@ async function upsertCreate(
   return id;
 }
 
-/** Whether a row says that its work ended. */
-const isTerminal = (status: ItemStatus | undefined): boolean => status === "closed" || status === "canceled";
-
 /**
  * Update an existing item in place. Every status except closed goes through
  * `pm update --status`. Closed is applied afterwards through `pm close --reason`,
@@ -2674,7 +2679,7 @@ async function upsertUpdate(
   if (source) addTags.push(`${SOURCE_TAG_PREFIX}${encodeKeyTagValue(source)}`);
   if (extraTags && extraTags.length > 0) addTags.push(...extraTags);
   if (addTags.length > 0) args.push("--add-tags", addTags.join(","));
-  const ends = isTerminal(p.status), asks = ends || (!p.status && (p.close_reason ?? p.completed_at) !== undefined);
+  const ends = endOf(p.status) !== undefined, asks = ends || (!p.status && (p.close_reason ?? p.completed_at) !== undefined);
   const before = asks ? await itemStatus(pmRoot, id) : undefined;
   if (asks && before === undefined) throw new Error(`the status of item ${id} could not be read; nothing was written for this row.`);
   const closes = p.status === "closed" && before !== "closed";
@@ -2685,7 +2690,7 @@ async function upsertUpdate(
   } else {
     if (p.status && p.status !== "closed") args.push("--status", p.status);
     if (closing.reason.length > 0) args.push(...closing.reason);
-    else if (p.status === "canceled" && before !== p.status) args.push("--close-reason", importCloseReason(p.status, source));
+    else if (p.status && ends && before !== p.status) args.push("--close-reason", importCloseReason(p.status, source));
     args.push(...closing.day);
   }
 
@@ -2792,7 +2797,7 @@ function validateParsedCSV(
   rawHeaders: string[],
   dataRows: string[][],
   fieldMap: Record<string, string>,
-  statusKnown: (status: string) => boolean = status => KNOWN_STATUSES.has(status),
+  statusKnown: (status: string) => boolean = status => KNOWN_STATUSES.has(status) || normalizePinnedStatus(status) !== undefined,
 ): CsvValidateReport {
   const mappedColumns = applyFieldMap(rawHeaders, fieldMap);
   const hasTitleColumn = mappedColumns.includes("title");
@@ -3449,12 +3454,12 @@ export default {
         }
 
         const dryRun = readBoolOption(ctx.options, "dry-run", "dryRun");
-        const invocation = parseCsvImportInvocation(ctx.options, dryRun);
+        const invocation = await withStatuses(ctx.pm_root, async () => parseCsvImportInvocation(ctx.options, dryRun));
         const absolutePath = resolve(filePath);
 
         let res: ImportResult;
         try {
-          res = await executeLoggedCsvImport(
+          res = await withStatuses(ctx.pm_root, () => executeLoggedCsvImport(
             "Reading CSV from:",
             ctx.pm_root,
             absolutePath,
@@ -3463,7 +3468,7 @@ export default {
             // resolves a second CLI/SDK through its own module tree.
             ctx.sdk?.commitWorkspaceTransaction,
             (ctx.global?.author as string | undefined) ?? undefined,
-          );
+          ));
         } catch (err: unknown) {
           if (err instanceof CommandError || err instanceof AdmissionRefusal) throw err;
           const msg = errorMessage(err);
@@ -3565,7 +3570,7 @@ export default {
 
         let report: CsvValidateReport;
         try {
-          report = validateCSV(absolutePath, { delimiter, fieldMap, autoMap, encoding, skipHeaders });
+          report = await withStatuses(ctx.pm_root, async () => validateCSV(absolutePath, { delimiter, fieldMap, autoMap, encoding, skipHeaders }));
         } catch (err: unknown) {
           const msg = errorMessage(err);
           const exitCode = /ENOENT|no such file/i.test(msg) ? EXIT_CODE.NOT_FOUND : EXIT_CODE.GENERIC_FAILURE;

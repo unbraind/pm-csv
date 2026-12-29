@@ -408,13 +408,14 @@ title,type,status,priority,tags,deadline,body,parent,assignee,sprint,release,blo
 | `blocked_by` | Blocked-by item id or reason, or the `id` of a row | Maps to `pm create --blocked-by` (legacy `blocked-by` header accepted) |
 | `blockers` | All blockers: item ids or `id` cells of rows, separated by commas or spaces | Adds a `blocked_by` dependency for each one that the item does not have yet |
 | `description` | Short description | Supports multiline when quoted. A cell with only `-` counts as empty. A file without a header row (`--skip-headers`) has no description, reason or day of completion; its order of columns is fixed |
-| `close_reason` | Why the item ended | Read for `closed` and `canceled` rows, and for rows without a status whose item ended. Without it, an item that the import closes says that it was imported. pm 2026.12.25 and older do not store the reason of a new canceled item |
+| `close_reason` | Why the item ended | Read for `closed` and `canceled` rows, for finished statuses of your own, and for rows without a status whose item ended. Without it, an item that the import closes says that it was imported. pm 2026.12.25 and older do not store the reason of a new canceled item |
 | `completed_at` | Day on which the work ended | A date like `2026-05-30` or an ISO time, read for closed items: a canceled item was not completed. A row with another text is refused before anything is written. The export names the day of closing for items that have no day of completion |
 
 All columns except `title` are optional. Round-tripping (`export` then `import --key`) is lossless for these fields.
 
 With an admitted plan, pm 2026.12.25 and older refuse to close an item that was canceled, before anything is written.
-Update pm, reopen the item first, or import without a plan.
+Update pm, reopen the item first, or import without a plan. With pm 2026.12.29 and older, such a plan also leaves
+out the day of completion of a new item in a finished status of your own.
 
 ### Hierarchy and blockers
 
@@ -454,7 +455,8 @@ The importer accepts common status strings and maps them to pm-cli statuses:
 | `canceled`, `cancelled` | `canceled` |
 | `draft` | `draft` |
 
-Unrecognized values default to `open`.
+A status of your own (`pm schema add-status shipped --role terminal`) keeps its name, also in `--status` and in
+`csv validate`. Unrecognized values default to `open`.
 
 ### Export format
 

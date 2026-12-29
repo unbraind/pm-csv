@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { acquireLockLease, readSettings, normalizeStatusInput, resolveItemTypeRegistry, getActiveExtensionRegistrations, resolveRuntimeStatusRegistry, PmCliError } from "@unbrained/pm-cli/sdk";
-import type { PmSettings, create } from "@unbrained/pm-cli/sdk";
+import type { PmSettings, RuntimeStatusRegistry, create } from "@unbrained/pm-cli/sdk";
 
 /** One operation's schema/defaults, independent of subsequent SDK settings reads. */
 export interface SettingsSnapshot {
@@ -41,10 +41,31 @@ export function inSettingsTransaction<T>(pmRoot: string, run: () => Promise<T>):
 export async function readPinnedSettings(pmRoot: string): Promise<PmSettings> {
   return scope(pmRoot)?.snapshot.settings ?? readSettings(pmRoot);
 }
+/** The statuses for a command that reads them without pinning the settings. */
+const registries = new AsyncLocalStorage<RuntimeStatusRegistry>();
+/** Let a command read statuses as its project defines them. Unlike a pinned scope, this refuses no change of the settings meanwhile. */
+export async function withStatuses<T>(pmRoot: string, run: () => Promise<T>): Promise<T> {
+  return registries.run(resolveRuntimeStatusRegistry((await readPinnedSettings(pmRoot)).schema), run);
+}
+/** The statuses of the running operation. */
+function activeStatuses(): RuntimeStatusRegistry | undefined {
+  const current = scopes.getStore();
+  return current ? resolveRuntimeStatusRegistry(current.snapshot.settings.schema) : registries.getStore();
+}
 /** Normalize a status using an active operation's native registry, without reading ambient defaults. */
 export function normalizePinnedStatus(value: string): string | undefined {
-  const current = scopes.getStore();
-  return current ? normalizeStatusInput(value, resolveRuntimeStatusRegistry(current.snapshot.settings.schema)) : undefined;
+  const registry = activeStatuses();
+  return registry ? normalizeStatusInput(value, registry) : undefined;
+}
+/**
+ * How a status ends the work: `closed` or `canceled` for the statuses with that role, those of the project's own included,
+ * and nothing for work that goes on. Outside of an operation, only the two statuses of pm end anything.
+ */
+export function endOf(status: string | undefined): "closed" | "canceled" | undefined {
+  const registry = activeStatuses();
+  if (status === "closed" || status === "canceled") return status;
+  if (status === undefined || !registry?.terminal_statuses.has(status)) return undefined;
+  return registry.terminal_canceled_statuses.has(status) ? "canceled" : "closed";
 }
 /** Revalidate live state solely as a guard; never use it to resolve forward values. */
 export async function verifySettings(pmRoot: string): Promise<void> {

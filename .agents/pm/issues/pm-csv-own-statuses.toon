@@ -1,0 +1,28 @@
+id: pm-csv-own-statuses
+title: csv import turns statuses of the project's own into open
+description: "A project can register statuses with a role (pm schema add-status shipped --role terminal). csv import writes open for a cell with such a status, without a word, and loses the reason and the day of completion. In one transaction the status arrives, the reason and the day do not. --status shipped selects the open rows, and csv validate and --strict call the status unrecognized."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-29T14:14:50.770Z"
+updated_at: "2026-12-29T14:15:05.004Z"
+closed_at: "2026-12-29T14:15:02.896Z"
+completed_at: "2026-12-29T14:15:02.896Z"
+author: claude-orchestrator
+estimated_minutes: 120
+acceptance_criteria: "Export and import keep status, reason and day for every status of the project, in all ways of importing; the filter, --strict and csv validate know them"
+repro_steps: pm schema add-status shipped --role terminal; pm csv export --output t.csv; pm csv import t.csv in another project with that status
+resolution: "The statuses of the project are read once per command. closing.ts asks for the role of a status. For a new item the day is written in a second step, because pm 2026.12.29 takes it on create only for closed (unbraind/pm-cli#1931, repaired in the next version)."
+expected_result: "The item is shipped, with its reason and day"
+actual_result: "Tests take finished, canceled and active statuses of the project's own through all four ways of importing, and cover the filter, --strict and csv validate."
+files[5]{path,scope}:
+  closing.ts,project
+  index.ts,project
+  README.md,project
+  settings-snapshot.ts,project
+  test/closing.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/closing.test.ts,project,claude-orchestrator,"2026-12-29T14:15:00.749Z",local_mutation,fix/own-finished-status
+close_reason: "csv import turns statuses of the project's own into open: repaired"
+body: ""
