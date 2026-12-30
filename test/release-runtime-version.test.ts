@@ -74,6 +74,12 @@ test('preparation refuses inconsistent metadata and missing or ambiguous targets
     metadata(scratch, 'manifest.json', { version });
     prepareReleaseVersion(scratch);
     assert.equal(readFileSync(path, 'utf8'), original);
+    // Started as a program, it works on the package of the current folder.
+    for (const file of ['package.json', 'manifest.json']) metadata(scratch, file, { version: '2099.1.2' });
+    execFileSync(process.execPath, [resolve('scripts/prepare-release-version.ts')], { cwd: scratch });
+    assert.match(readFileSync(path, 'utf8'), /name: "pm-csv",\s+version: "2099\.1\.2"/u);
+    for (const file of ['package.json', 'manifest.json']) metadata(scratch, file, { version });
+    writeFileSync(path, original);
     for (const bad of ['', original + '\n' + original]) {
       writeFileSync(path, bad);
       assert.throws(() => prepareReleaseVersion(scratch));

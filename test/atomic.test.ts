@@ -207,6 +207,8 @@ function realPmPath(): string {
  *   - `<root>/fake-update-kill`: every `pm update ...` is terminated by SIGKILL,
  *     so it returns `status: null` — the arm where the mutation may already have
  *     been applied and only the id makes it reconcilable.
+ *   - `<root>/fake-no-stderr`: a JSON object. Each pm command that it names
+ *     exits 1, writes the given text to the standard output and no error.
  *
  * Returns a cleanup function that restores PATH/PM_CSV_REAL_PM and removes the
  * wrapper bin.
@@ -220,7 +222,7 @@ function installFakePm(): () => void {
   const wrapper = [
     "#!/usr/bin/env node",
     "const { spawnSync } = require('child_process');",
-    "const { existsSync, writeSync, unlinkSync } = require('fs');",
+    "const { existsSync, readFileSync, writeSync, unlinkSync } = require('fs');",
     "const args = process.argv.slice(2);",
     "let root = '';",
     "for (let i = 0; i < args.length; i++) {",
@@ -228,6 +230,8 @@ function installFakePm(): () => void {
     "}",
     "function has(s) { return args.indexOf(s) !== -1; }",
     "const realPm = process.env.PM_CSV_REAL_PM;",
+    "const quiet = root && existsSync(root + '/fake-no-stderr') ? JSON.parse(readFileSync(root + '/fake-no-stderr', 'utf8')) : {};",
+    "if (Object.hasOwn(quiet, args[2])) { writeSync(1, quiet[args[2]]); process.exit(1); }",
     "if (root && existsSync(root + '/fake-create-no-id') && has('create') && has('--json')) {",
     "  process.stdout.write('{}\\n');",
     "  process.exit(0);",
@@ -1498,6 +1502,54 @@ test("a closed row for a canceled item writes nothing without its status and say
     writeFileSync(join(root, "fake-close-fail"), "");
     assert.match((await runImport(root, file, { key: "key" })).error!.message, /was canceled before and may be open now/);
     assert.deepEqual(await state(), [[true, "open"]]);
+  } finally {
+    restorePm();
+    removeTreeResiliently(root);
+  }
+});
+
+test("a pm command that fails without an error text is still named in the reason", async () => {
+  const root = freshTracker(), file = join(root, "quiet.csv"), client = new PmClient({ pmRoot: root });
+  const id = seedKeyedItem(root, "quiet"), restorePm = installFakePm();
+  /** Import one row while these pm commands fail, and return the message. */
+  const failed = async (quiet: Record<string, string>, row: string, options: Record<string, unknown> = { key: "key" }): Promise<string> => {
+    writeFileSync(join(root, "fake-no-stderr"), JSON.stringify(quiet));
+    writeFileSync(file, `title,status,key\n${row}\n`);
+    return (await runImport(root, file, options)).error!.message;
+  };
+  try {
+    assert.equal(await failed({ list: "" }, "New,open,other"), "pm list --all failed");
+    assert.match(await failed({ list: "" }, "New,open,other", { atomic: true }), /^pm list --all failed while scanning for applied rows\. Refusing rather than treating an unreadable response as an empty transaction/);
+    assert.deepEqual((await client.listAllComplete()).items.map(({ title }) => title), ["Seeded Row"], "nothing is written while the keys or the applied rows are unknown");
+    assert.ok((await failed({ update: "" }, "Changed,open,quiet")).includes(`pm update failed for item ${id} (pm update failed); the mutation may already`));
+    assert.ok((await failed({ update: "Disk is full\n" }, "Changed,open,quiet")).includes(`pm update failed for item ${id} (Disk is full); the mutation may already`));
+    assert.ok((await failed({ close: "" }, "Changed,closed,quiet")).includes(`pm close failed for item ${id} (pm close failed); the update was applied`));
+    writeFileSync(join(root, "fake-create-overrun"), "");
+    assert.match(await failed({ close: "" }, "Orphan,open,"), /the recovery close failed \(pm close failed\), so the orphaned item pm-\w+ is still open/);
+  } finally {
+    restorePm();
+    removeTreeResiliently(root);
+  }
+});
+
+test("a failed compensation says why, also when pm was killed or wrote no error", async (t) => {
+  const root = freshTracker(), id = seedKeyedItem(root, "undone"), restorePm = installFakePm();
+  const told = t.mock.method(console, "error", () => {});
+  try {
+    for (const [marker, content, expected] of [
+      ["fake-no-stderr", '{"close":""}', "close failed for ID: pm close failed"],
+      ["fake-no-stderr", '{"close":"Disk is full\\n"}', "close failed for ID: Disk is full"],
+      ["fake-close-kill", "", "close failed for ID: pm close was terminated by signal SIGKILL before"],
+      ["fake-no-stderr", '{"update":""}', "marker cleanup failed for ID: pm update failed"],
+      ["fake-update-kill", "", "marker cleanup failed for ID: pm update was terminated by signal SIGKILL before"],
+    ] as const) {
+      writeFileSync(join(root, marker), content);
+      await compensateCreate(root, id, ["csv-tx:undone"]);
+      rmSync(join(root, marker));
+      const message = String(told.mock.calls.at(-1)?.arguments[0]);
+      assert.ok(message.startsWith(`atomic import: compensation ${expected.replace("ID", id)}`), message);
+    }
+    assert.equal(told.mock.callCount(), 5);
   } finally {
     restorePm();
     removeTreeResiliently(root);

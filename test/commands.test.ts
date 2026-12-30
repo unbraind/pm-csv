@@ -8,7 +8,7 @@ import test from "node:test";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import type { CommandHandlerResult } from "@unbrained/pm-cli/sdk/authoring";
 
-import extension, { CommandError } from "../index.ts";
+import extension, { CommandError, importCSV } from "../index.ts";
 
 /** Create an isolated real pm tracker for command-level behavior tests. */
 function freshTracker(): string {
@@ -248,6 +248,22 @@ test("csv import edge paths keep previews truthful and validate headers before w
       }),
       /--key column 'external_id' not found/u,
     );
+  } finally {
+    await harness.deactivate();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a preview shows the source of its rows, and an unusable map leaves no column", async () => {
+  const root = freshTracker(), harness = await commandHarness(), file = join(root, "rows.csv");
+  writeFileSync(file, "title\nRoses\n");
+  /** The rows that an import with these options would write. */
+  const previews = async (options: Record<string, unknown>) => handledRecord(await harness.runCommand({ command: "csv import", args: [file], options: { dryRun: true, ...options }, pmRoot: root })).previews as Record<string, unknown>[];
+  try {
+    assert.equal((await previews({ source: "garden plan" }))[0]!.csv_source, "garden plan");
+    assert.ok(!Object.hasOwn((await previews({}))[0]!, "csv_source"));
+    // --map refuses an empty field, but a program that calls the package can pass one.
+    await assert.rejects(importCSV(root, file, { delimiter: ",", dryRun: true, fieldMap: { title: "" } }), { message: "CSV is missing required 'title' column (after --map). Found: (none)" });
   } finally {
     await harness.deactivate();
     rmSync(root, { recursive: true, force: true });

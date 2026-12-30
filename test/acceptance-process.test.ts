@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { delimiter, resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import {
-  runCommand, selectCommand, taskkillError, scaledBudget, ACCEPTANCE_CHILD_BUDGET_MS, ACCEPTANCE_TOTAL_BUDGET_MS, ACCEPTANCE_CLEANUP_GRACE_MS,
+  killTree, runCommand, selectCommand, taskkillError, scaledBudget, ACCEPTANCE_CHILD_BUDGET_MS, ACCEPTANCE_TOTAL_BUDGET_MS, ACCEPTANCE_CLEANUP_GRACE_MS,
 } from "../scripts/acceptance-process.ts";
 
 const cwd = resolve(import.meta.dirname, "..");
@@ -40,6 +40,7 @@ async function assertProcessesStopped(pids: number[], inspect = running): Promis
 
 /** Clean up even when deliberately reverting group termination to prove the regression. */
 function cleanup(pid: number): void {
+  if (!pid) return; // The file with the number is still empty, and 0 means the group of this test.
   try { process.kill(pid, "SIGKILL"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
 }
@@ -66,6 +67,16 @@ test("acceptance runner captures output and status and reports spawn failures", 
   await assert.rejects(runCommand(join(cwd, "missing-acceptance-executable"), [], {
     cwd, timeoutMs: scaledBudget(10_000),
   }), /ENOENT/);
+});
+
+test("a command that cannot start because too many files are open is reported as such", { skip: process.platform === "win32" }, () => {
+  // Without a free descriptor the child has neither a process nor pipes.
+  const program = `import { openSync } from "node:fs";
+    import { runCommand } from "./scripts/acceptance-process.ts";
+    try { for (;;) openSync("/dev/null"); } catch { /* No more file can be opened. */ }
+    await runCommand(process.execPath, ["-v"], { cwd: process.cwd(), timeoutMs: 60_000 }).catch(error => console.log(error.code, process.listenerCount("SIGTERM")));`;
+  const { status, stdout, stderr } = spawnSync("sh", ["-c", 'ulimit -n 64; exec "$0" "$@"', process.execPath, "--input-type=module", "-e", program], { cwd, encoding: "utf8", timeout: scaledBudget(20_000) });
+  assert.deepEqual([status, stdout], [0, "EMFILE 0\n"], stderr);
 });
 
 for (const nested of [false, true]) test(`acceptance ${nested ? "outer" : "child"} deadline kills a sleeping child and its grandchild`, {
@@ -142,6 +153,67 @@ test("taskkill outcome classification preserves root-exited timeouts and surface
     assert.match(error.message, /Access is denied/);
   }
   assert.match(taskkillError({ status: 1, stderr: "process not found" })?.message ?? "", /status 1/);
+});
+
+// The deadline tests run the real taskkill on Windows. Elsewhere a small program of that name stands for it.
+// Linux gives no process a number above 4194304, so the test can end no other program when it fails.
+test("the Windows way ends the whole tree with taskkill and reports when that fails", { skip: process.platform === "win32" }, t => {
+  const bin = mkdtempSync(join(tmpdir(), "acceptance-taskkill-")), calls = join(bin, "calls"), path = process.env.PATH;
+  t.after(() => { process.env.PATH = path; rmSync(bin, { recursive: true, force: true }); });
+  writeFileSync(join(bin, "taskkill"), '#!/bin/sh\necho "$@" >> "$(dirname "$0")/calls"\n[ "$4" = 4194305 ] || { echo "ERROR: Access is denied." >&2; exit 1; }\n');
+  chmodSync(join(bin, "taskkill"), 0o755);
+  process.env.PATH = [bin, path].join(delimiter);
+  killTree(4194305, "win32");
+  assert.throws(() => killTree(4194306, "win32"), /taskkill failed with status 1: ERROR: Access is denied/);
+  assert.equal(readFileSync(calls, "utf8"), "/T /F /PID 4194305\n/T /F /PID 4194306\n");
+});
+
+test("a command that prints more than 64 MiB is stopped", { timeout: scaledBudget(60_000) }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "acceptance-output-")), pidFile = join(root, "pid");
+  // It ignores the closed pipe and would stay for a minute, so only the runner can end it.
+  const program = `require("node:fs").writeFileSync(process.argv[1], String(process.pid));
+    process.stdout.on("error", () => {}); setTimeout(() => {}, 60_000);
+    for (let count = 0; count < 65; count++) process.stdout.write(Buffer.alloc(1024 * 1024));`;
+  try {
+    await assert.rejects(runCommand(process.execPath, ["-e", program, pidFile], { cwd, timeoutMs: scaledBudget(50_000) }), /exceeded the 64 MiB acceptance output budget/);
+    await assertProcessesStopped([Number(readFileSync(pidFile, "utf8"))]);
+  } finally {
+    if (existsSync(pidFile)) cleanup(Number(readFileSync(pidFile, "utf8")));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** The program of a command that waits until somebody stops it, but no longer than a minute. */
+const WAITING = ["-e", "setTimeout(() => {}, 60_000)"];
+
+for (const terminationGraceMs of [0, 1_000]) test(`a command that cannot be stopped is reported${terminationGraceMs ? " with a nested runner" : ""}`, { skip: process.platform === "win32" }, async t => {
+  const kill = t.mock.method(process, "kill", () => { throw Object.assign(new Error("kill EPERM"), { code: "EPERM" }); });
+  try { await assert.rejects(runCommand(process.execPath, WAITING, { cwd, timeoutMs: 50, terminationGraceMs }), /^Error: kill EPERM$/); }
+  finally {
+    kill.mock.restore();
+    for (const { arguments: [group] } of kill.mock.calls as { arguments: unknown[] }[]) cleanup(group as number);
+  }
+  assert.deepEqual(kill.mock.calls.map(({ arguments: [, signal] }: { arguments: unknown[] }) => signal), [terminationGraceMs ? "SIGTERM" : "SIGKILL"]);
+});
+
+test("a cancelled runner that cannot stop its command says so and ends with 1", { skip: process.platform === "win32" }, () => {
+  const root = mkdtempSync(join(tmpdir(), "acceptance-refused-")), groupFile = join(root, "group");
+  // Like a test runner, this process survives an error that nobody caught.
+  const program = `import { writeFileSync } from "node:fs";
+    import { runCommand } from "./scripts/acceptance-process.ts";
+    process.on("uncaughtException", () => {});
+    const kill = process.kill.bind(process);
+    process.kill = group => { writeFileSync(process.argv[1], String(group)); throw Object.assign(new Error("kill EPERM"), { code: "EPERM" }); };
+    const run = runCommand(process.execPath, ${JSON.stringify(WAITING)}, { cwd: process.cwd(), timeoutMs: 60_000 });
+    kill(process.pid, "SIGTERM");
+    await run;`;
+  try {
+    const { status, stderr } = spawnSync(process.execPath, ["--input-type=module", "-e", program, groupFile], { cwd, encoding: "utf8", timeout: scaledBudget(20_000) });
+    assert.deepEqual([status, /kill EPERM/.test(stderr)], [1, true], stderr);
+  } finally {
+    if (existsSync(groupFile)) cleanup(Number(readFileSync(groupFile, "utf8")));
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // Cross-process POSIX signal delivery is not exposed by Node on Windows.
