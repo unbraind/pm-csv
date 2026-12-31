@@ -1,7 +1,7 @@
 import { withWorkspaceExtensions } from "./extension-scope.ts";
 import type { CommandDefinition, ExtensionApi, ExtensionModule } from "@unbrained/pm-cli/sdk/authoring";
 import * as nativeSdk from "@unbrained/pm-cli/sdk";
-import { readFileSync, writeFileSync, createReadStream, mkdirSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync, createReadStream, mkdirSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,6 +16,7 @@ import { applyEditSession, exportEditSession, EditRefusal } from "./roundtrip.ts
 import { buildMutationIntent, mutationScopeArguments, matchesMutationScope } from "./mutation-intent.ts";
 import { registerJoinCommands } from "./join-plans.ts";
 import { closingArguments, completionDayOf, isCompletionDay } from "./closing.ts";
+import { decodeText, EncodingError, textDecoder } from "./text-encoding.ts";
 import { blockerNames, blockersOf, chooseLinks, FileLinks, refusalReason, type OpenLink } from "./file-links.ts";
 import { registerTableSchemaCommands } from "./table-schema.ts";
 import { admitCSV, AdmissionRefusal, admissionPreviewFailure, admissionSettingsChanged, withAdmissionTargetChecks, assertCSVAdmission, findAdmissionFailure, normalizeAdmissionFilter, parseAdmissionOptions, readAdmittedSource, registerAdmissionCommand, requireAdmissionCapability } from "./admission.ts";
@@ -447,7 +448,9 @@ class StreamingCSVParser {
  * Stream a CSV file from disk, emitting each parsed row to `onRow`. Uses a
  * readable stream so the file is never fully loaded into memory. The BOM is
  * stripped from the first chunk. If `onRow` throws, the stream is destroyed and
- * the returned promise rejects with that error.
+ * the returned promise rejects with that error. A regular file is decoded once
+ * before the first row is emitted, so a wrong encoding further down does not
+ * leave a part of the import behind; a pipe can be read only once.
  */
 function streamCSVFile(
   filePath: string,
@@ -455,10 +458,14 @@ function streamCSVFile(
   encoding: SupportedEncoding,
   onRow: (row: string[]) => unknown,
 ): Promise<void> {
-  const bufEnc: BufferEncoding = encoding === "utf-8" ? "utf8" : (encoding as BufferEncoding);
-
   return (async () => {
-    const stream = createReadStream(filePath, { encoding: bufEnc });
+    if (statSync(filePath).isFile()) {
+      const check = textDecoder(encoding);
+      for await (const chunk of createReadStream(filePath)) check(chunk as Buffer);
+      check();
+    }
+    const decode = textDecoder(encoding);
+    const stream = createReadStream(filePath);
     const rows: string[][] = [];
     const parser = new StreamingCSVParser(delimiter, (row) => rows.push(row));
     /** Work through the rows that are complete, one after the other. */
@@ -466,13 +473,13 @@ function streamCSVFile(
     let firstChunk = true;
     try {
       for await (const chunk of stream) {
-        // createReadStream was constructed with an encoding, so Node guarantees
-        // string chunks even though the broad async-iterator type retains Buffer.
-        const text = firstChunk ? stripBOM(chunk as string) : chunk as string;
-        firstChunk = false;
-        parser.push(text);
+        // Without an encoding the stream yields buffers, although its iterator type is wider.
+        const text = decode(chunk as Buffer);
+        parser.push(firstChunk ? stripBOM(text) : text);
+        firstChunk &&= text === "";
         await drain();
       }
+      parser.push(decode());
       parser.end();
       await drain();
     } catch (error: unknown) {
@@ -1115,10 +1122,8 @@ function readCSVFile(
   admittedDigest?: string,
   admittedMaxBytes?: number,
 ): { headers: string[]; dataRows: string[][] } {
-  // Node's BufferEncoding spells utf-8 as "utf8"; normalize.
-  const bufEnc: BufferEncoding = encoding === "utf-8" ? "utf8" : (encoding as BufferEncoding);
   const bytes = admittedDigest === undefined ? readFileSync(filePath) : readAdmittedSource(filePath, admittedDigest, admittedMaxBytes);
-  const text = stripBOM(bytes.toString(bufEnc));
+  const text = stripBOM(decodeText(bytes, encoding));
   const rows = parseCSV(text, delimiter).filter((r) =>
     r.some((f) => f.trim() !== "")
   );
@@ -3327,7 +3332,7 @@ export default {
         if (!output || !columns || !ctx.args[0]) throw new LineageRefusal("csv_lineage_invalid", "Provide input.csv --output new-bundle --columns title,priority; only explicitly selected fields can be imported or exported.");
         let table: string[][];
         try {
-          table = parseCSV(stripBOM(readFileSync(ctx.args[0], "utf8")));
+          table = parseCSV(stripBOM(decodeText(readFileSync(ctx.args[0]))));
           mkdirSync(output, { mode: 0o700 });
         } catch {
           throw new LineageRefusal("csv_bundle_io", "Provide readable UTF-8 input and a new writable output directory; existing bundles are preserved.");
@@ -3392,9 +3397,11 @@ export default {
         let text: string;
         try {
           session = JSON.parse(readFileSync(baseline, "utf8")) as unknown;
-          text = stripBOM(readFileSync(file, "utf8"));
+          text = stripBOM(decodeText(readFileSync(file)));
         } catch (error) {
-          const refusal = new EditRefusal("csv_session_invalid", "Provide a readable CSV and the unchanged checkout session JSON.");
+          const refusal = new EditRefusal("csv_session_invalid", error instanceof EncodingError
+            ? "Save the edited CSV as UTF-8 (in Excel: \"CSV UTF-8\") and run the command again; nothing was changed."
+            : "Provide a readable CSV and the unchanged checkout session JSON.");
           refusal.cause = error;
           throw refusal;
         }

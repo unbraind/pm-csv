@@ -1,0 +1,24 @@
+id: pm-csv-lost-letters
+title: A CSV that is not UTF-8 loses its letters without a word
+description: "pm csv import, validate, apply and bundle put U+FFFD in place of every byte that is not UTF-8 and report success. Excel writes such files when \"CSV\" is chosen instead of \"CSV UTF-8\". With --encoding latin1 the euro sign and curly quotes became control codes, because Excel means Windows-1252."
+type: Issue
+status: closed
+priority: 1
+tags[3]: data-loss,encoding,import
+created_at: "2026-12-31T01:21:00.939Z"
+updated_at: "2026-12-31T01:21:07.567Z"
+closed_at: "2026-12-31T01:21:07.537Z"
+completed_at: "2026-12-31T01:21:07.537Z"
+author: claude-orchestrator
+acceptance_criteria: "A file that does not fit its encoding is refused before anything is written, also when the letter is far down in a streamed file, and the message names the way out. latin1 reads Windows-1252 on every supported Node."
+resolution: New text-encoding.ts with a strict decoder and an own table for Windows-1252; a streamed file is decoded once before its first row is written.
+expected_result: Files in another encoding are refused with a way out and change nothing; the supported encodings keep every letter.
+actual_result: "Checked with Windows, UTF-16 and UTF-8 files through import, stream, preview, atomic import, validate, admission, apply and bundle."
+files[5]{path,scope}:
+  admission.ts,project
+  index.ts,project
+  README.md,project
+  test/text-encoding.test.ts,project
+  text-encoding.ts,project
+close_reason: One strict decoder reads every CSV; four tests cover all commands and encodings.
+body: ""

@@ -101,7 +101,7 @@ pm csv import data.tsv --delimiter tab
 pm csv import jira.csv --auto-map              # infer common aliases (summary->title, owner->assignee)
 pm csv import jira.csv --map 'Summary=title,Owner=assignee'
 pm csv import items.csv --key title         # idempotent re-import (no duplicates)
-pm csv import legacy.csv --encoding latin1  # non-UTF-8 source
+pm csv import legacy.csv --encoding latin1  # "CSV" of older Excel versions; not needed for "CSV UTF-8"
 pm csv import sprint12.csv --source 'jira-export-2026-06'
 pm csv import vendor.csv --strict       # fail before writing on bad row data
 pm csv import items.csv --dry-run
@@ -131,7 +131,7 @@ canonicalization, preserving literal strings such as `none`.
 | `--map <col=field>` | string | — | Remap a CSV header to a pm field (repeatable, comma-joined), e.g. `--map 'Summary=title'` |
 | `--auto-map` | boolean | false | Auto-map common third-party headers when unambiguous (e.g. `summary -> title`, `owner -> assignee`) |
 | `--key <field>` | string | — | Dedup key column: a re-import **updates** the matching item instead of creating a duplicate |
-| `--encoding <enc>` | string | `utf-8` | Source file encoding: `utf-8` \| `utf16le` \| `latin1` |
+| `--encoding <enc>` | string | `utf-8` | Source file encoding: `utf-8` \| `utf16le` \| `latin1` (Windows-1252, older Excel files). A file that does not fit is refused before anything is written; only a pipe with `--stream` can be read just once, so rows before the wrong letter stay |
 | `--source <label>` | string | — | Record an import-provenance label in the `csv_source` field of created/updated items |
 | `--status <filter>` | string | — | Import **only** rows whose (normalized) status matches; non-matching rows are skipped |
 | `--type <type>` | string | — | Import **only** rows whose type matches (case-insensitive) |
@@ -268,7 +268,7 @@ the effective mapped headers.
 | `--delimiter <char>` | string | `,` | Field delimiter, or alias `tab` / `comma` / `semicolon` / `pipe` |
 | `--map <col=field>` | string | — | Remap a CSV header to a pm field before validating |
 | `--auto-map` | boolean | false | Auto-map common third-party headers when unambiguous before validating |
-| `--encoding <enc>` | string | `utf-8` | Source file encoding: `utf-8` \| `utf16le` \| `latin1` |
+| `--encoding <enc>` | string | `utf-8` | Source file encoding: `utf-8` \| `utf16le` \| `latin1` (Windows-1252, older Excel files). A file that does not fit is refused before anything is written; only a pipe with `--stream` can be read just once, so rows before the wrong letter stay |
 | `--json` | boolean | false | Emit the report as JSON |
 
 ---
