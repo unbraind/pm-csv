@@ -624,6 +624,16 @@ function assertPmOutputFit(result: SpawnSyncReturns<string>, label: string): voi
   );
 }
 
+/**
+ * Why a pm call that writes failed: how it ended without an exit status, else
+ * what pm wrote about it, or at least which command it was. Not for a list,
+ * whose output can be the whole tracker.
+ */
+function failureReason(result: SpawnSyncReturns<string>, command: string): string {
+  if (result.status === null) return describePmNullStatus(result, command);
+  return result.stderr.trim() || result.stdout.trim() || `pm ${command} failed`;
+}
+
 /** Canonical argv shared by every whole-tracker subprocess. */
 const COMPLETE_LIST_ARGS = [
   "list",
@@ -1459,9 +1469,7 @@ async function processImportRow(
       result.imported++;
     }
   } catch (err: unknown) {
-    const msg = `Row ${lineNo}: ${existingId ? "update" : "create"} failed — ${
-      err instanceof Error ? err.message : String(err)
-    }`;
+    const msg = `Row ${lineNo}: ${existingId ? "update" : "create"} failed — ${errorMessage(err)}`;
     console.error(msg);
     result.errors.push(msg);
     result.skipped++;
@@ -1480,8 +1488,9 @@ function assertImportHeaders(headers: string[], opts: CsvImportOptions): void {
     );
   }
   if (opts.keyField && !headers.includes(opts.keyField)) {
+    // There is at least the title column here.
     throw new CommandError(
-      `--key column '${opts.keyField}' not found in CSV. Found: ${headers.join(", ") || "(none)"}`,
+      `--key column '${opts.keyField}' not found in CSV. Found: ${headers.join(", ")}`,
       EXIT_CODE.USAGE,
     );
   }
@@ -1950,7 +1959,7 @@ async function compensateCreate(
       // exact terminal evidence; otherwise retain identity for reconciliation.
       const postCloseStatus = await compensationItemStatus(pmRoot, id);
       if (postCloseStatus !== "closed") {
-        console.error(`atomic import: compensation close failed for ${id}: ${closeResult.stderr?.trim() || closeResult.stdout?.trim()}`);
+        console.error(`atomic import: compensation close failed for ${id}: ${failureReason(closeResult, "close")}`);
         return;
       }
     }
@@ -1958,7 +1967,7 @@ async function compensateCreate(
   if (markers.length > 0) {
     const markerCleanup = await callPm(["--path", pmRoot, "update", id, "--remove-tags", markers.join(","), ...mutationScopeArguments({}, "patch")], pmListMaxBuffer());
     if (markerCleanup.status !== 0) {
-      console.error(`atomic import: compensation marker cleanup failed for ${id}: ${markerCleanup.stderr?.trim() || markerCleanup.stdout?.trim()}`);
+      console.error(`atomic import: compensation marker cleanup failed for ${id}: ${failureReason(markerCleanup, "update")}`);
     }
   }
 }
@@ -2585,22 +2594,16 @@ async function upsertCreate(
       }
       // The recovery close failed or returned no usable status: do NOT claim it
       // succeeded. Report the orphan as still open and carry the close's own
-      // failure cause (an overrun/kill via describePmNullStatus for a null
-      // status; the close's stderr for a non-zero exit) so the operator can
-      // close the item manually by id.
-      const closeCause =
-        rc.status === null
-          ? describePmNullStatus(rc, "close")
-          : (rc.stderr?.trim() || "pm close failed");
+      // failure cause so the operator can close the item manually by id.
       throw new CommandError(
-        `${createCause}. The create for row (title '${p.title}', id ${id}) may have persisted; the recovery close failed (${closeCause}), so the orphaned item ${id} is still open and must be closed manually — retry the import.`,
+        `${createCause}. The create for row (title '${p.title}', id ${id}) may have persisted; the recovery close failed (${failureReason(rc, "close")}), so the orphaned item ${id} is still open and must be closed manually — retry the import.`,
       );
     }
     throw new CommandError(
       `${describePmNullStatus(r, "create")}. The create for row (title '${p.title}') produced no recoverable id, so any persisted item cannot be identified or rolled back — reconcile manually and retry.`,
     );
   }
-  if (r.status !== 0) throw new Error(r.stderr?.trim() || "pm create failed");
+  if (r.status !== 0) throw new Error(failureReason(r, "create"));
   if (!id) {
     throw new Error(
       `pm create succeeded for row (title '${p.title}', source status '${p.status}') but returned no id, so the source status cannot be applied and the created item cannot be identified or safely reconciled; it may have been left as an orphan — reconcile manually`,
@@ -2722,9 +2725,8 @@ async function upsertUpdate(
     );
   }
   if (r.status !== 0) {
-    const updateErr = r.stderr?.trim() || "pm update failed";
     throw new Error(
-      `pm update failed for item ${id} (${updateErr}); the mutation may already have been applied — verify the item by id before retrying.`,
+      `pm update failed for item ${id} (${failureReason(r, "update")}); the mutation may already have been applied — verify the item by id before retrying.`,
     );
   }
 
@@ -2741,9 +2743,8 @@ async function upsertUpdate(
       );
     }
     if (cr.status !== 0) {
-      const closeErr = cr.stderr?.trim() || "pm close failed";
       throw new Error(
-        `pm close failed for item ${id} (${closeErr}); the update was applied and the close may already have been applied — verify the item by id before retrying.${reopened}`,
+        `pm close failed for item ${id} (${failureReason(cr, "close")}); the update was applied and the close may already have been applied — verify the item by id before retrying.${reopened}`,
       );
     }
   }
@@ -3215,7 +3216,7 @@ function buildCsvExport(
   try {
     parsed = JSON.parse(result.stdout) as unknown;
   } catch (err) {
-    throw new CommandError(`Could not parse \`pm list --all --json\` output: ${err instanceof Error ? err.message : String(err)}`);
+    throw new CommandError(`Could not parse \`pm list --all --json\` output: ${errorMessage(err)}`);
   }
   let items = assertListAllComplete(parsed);
   if (opts.statusFilter) items = items.filter((i) => i.status === opts.statusFilter);

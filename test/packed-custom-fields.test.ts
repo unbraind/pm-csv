@@ -1,11 +1,14 @@
 import "./support/isolated-environment.ts";
 import assert from "node:assert/strict";
 import { runCommand, scaledBudget, ACCEPTANCE_TOTAL_BUDGET_MS, ACCEPTANCE_CLEANUP_GRACE_MS } from "../scripts/acceptance-process.ts";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { init, listAllComplete, update } from "@unbrained/pm-cli/sdk";
+import { buildCsvExport, parseCSV } from "../index.ts";
 import { packedScenarios } from "../scripts/packed-scenarios.ts";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
-import { assertCustomFieldExport, CUSTOM_FIELDS, CUSTOM_FIXTURES } from "../scripts/packed-custom-fields.ts";
+import { assertCustomFieldExport, CUSTOM_FIELDS, CUSTOM_FIXTURES, reimportCustomFields, seedCustomFields } from "../scripts/packed-custom-fields.ts";
 
 /** Build independent expected cells so corruptions exercise the acceptance oracle. */
 function expectedTable(): string[][] {
@@ -36,6 +39,26 @@ test("custom export proof rejects missing, duplicate and corrupted columns and f
   const duplicate = expectedTable();
   duplicate.push(duplicate[1]);
   assert.throws(() => assertCustomFieldExport(duplicate), /custom fixture/);
+});
+
+// The packed run below uses a copy of these functions beside each installed host. Here they run with the SDK of this checkout.
+test("custom fixtures reach a table and another tracker unchanged, and a difference is refused", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "csv-custom-")), source = join(root, "source"), target = join(root, "target");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  await init("garden", { defaults: true, agentGuidance: "skip" }, { pmRoot: source });
+  const columns = ["title", ...CUSTOM_FIELDS.map(([column]) => column)], ids = await seedCustomFields(source);
+  /** The items of a tracker as pm itself lists them, in the order of their titles. */
+  const stored = async (pmRoot: string) => {
+    const { items } = await listAllComplete({}, { pmRoot });
+    return items.map(item => ({ id: item.id, values: columns.map(column => (item as unknown as Record<string, unknown>)[column]) })).sort((a, b) => String(b.values[0]).localeCompare(String(a.values[0])));
+  };
+  const fixtures = CUSTOM_FIXTURES.map(fixture => columns.map(column => (fixture as Record<string, unknown>)[column]));
+  assert.deepEqual(await stored(source), fixtures.map((values, index) => ({ id: ids[index], values })));
+  const table = parseCSV(buildCsvExport(source, { columns, delimiter: "," }).csvText);
+  await reimportCustomFields(source, target, table);
+  assert.deepEqual((await stored(target)).map(({ values }) => values), fixtures);
+  await update(ids[0]!, { title: "Renamed" }, { pmRoot: source });
+  await assert.rejects(reimportCustomFields(source, join(root, "other"), table), /SDK roundtrip title/);
 });
 
 test("packed scenarios retain distinct hosts and deduplicate matching npm versions", () => {

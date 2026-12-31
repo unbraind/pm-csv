@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Removed
+
+- Test or remove the code that no test ran ([pm-csv-hidden-coverage-gaps](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/chores/pm-csv-hidden-coverage-gaps.toon))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Fixed

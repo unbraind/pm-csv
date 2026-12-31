@@ -81,6 +81,22 @@ export function taskkillError(result: { readonly error?: Error; readonly status:
   return new Error(`taskkill failed with status ${String(result.status)}: ${stderr}`);
 }
 
+/** Signal every process of a group. A group that is gone needs no signal; every other failure is thrown. */
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try { process.kill(-pid, signal); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+}
+
+/** Stop a command and all that it started, even if the command itself has exited. The platform is a parameter so that the Windows way can be tested elsewhere. */
+export function killTree(pid: number, platform: NodeJS.Platform = process.platform): void {
+  if (platform !== "win32") { signalGroup(pid, "SIGKILL"); return; }
+  const error = taskkillError(spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true, timeout: 10_000, encoding: "utf8" }));
+  if (error) throw error;
+}
+
+/** Diagnostics of one command beyond this size end it. */
+const OUTPUT_LIMIT = 64 * 1024 * 1024;
+
 /**
  * Capture a command with a bounded output buffer and a deadline that kills its process tree.
  * POSIX children own a process group, including npm/Bun grandchildren; Windows uses taskkill /T.
@@ -98,24 +114,14 @@ export function runCommand(command: string, args: string[], options: CommandOpti
       cwd: options.cwd, env: options.env, detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: selected.shell,
     });
+    // A command that did not start has no tree to stop. Its error arrives in the next tick.
+    if (child.pid === undefined) { child.once("error", reject); return; }
+    const pid = child.pid;
     const stdout: Buffer[] = [], stderr: Buffer[] = [];
     let bytes = 0;
     let settled = false;
     let escalation: ReturnType<typeof setTimeout> | undefined;
     const deadline = setTimeout(expire, options.timeoutMs);
-
-    /** Stop every member of the command's group, even if its immediate parent has exited. */
-    function killTree(): void {
-      if (child.pid === undefined) return;
-      if (process.platform === "win32") {
-        const result = spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true, timeout: 10_000, encoding: "utf8" });
-        const error = taskkillError(result);
-        if (error) throw error;
-      } else {
-        try { process.kill(-child.pid, "SIGKILL"); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
-      }
-    }
 
     /** Settle once and release pipes/listeners so inherited descriptors cannot keep a timeout pending. */
     function finish(error?: Error, status: number | null = null): void {
@@ -130,20 +136,25 @@ export function runCommand(command: string, args: string[], options: CommandOpti
       else resolve({ status, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
     }
 
-    /** Kill before rejecting; timeout diagnostics name the operation and measured elapsed time. */
+    /** Kill before rejecting. If that fails, tell why, because the command may still run. */
+    function stop(error: Error): void {
+      try { killTree(pid); }
+      catch (failure) { finish(failure as Error); return; }
+      finish(error);
+    }
+
+    /** Timeout diagnostics name the operation and measured elapsed time. */
     function hardExpire(): void {
-      try { killTree(); }
-      catch (error) { finish(error as Error); return; }
-      finish(new Error(`${command} ${args.join(" ")} timed out after ${Math.round(performance.now() - started)} ms (budget ${options.timeoutMs} ms)`));
+      stop(new Error(`${command} ${args.join(" ")} timed out after ${Math.round(performance.now() - started)} ms (budget ${options.timeoutMs} ms)`));
     }
 
     /** Give only nested supervisors a short chance to forward termination across process groups. */
     function expire(afterGrace = hardExpire): void {
-      if (options.terminationGraceMs && process.platform !== "win32" && child.pid !== undefined) {
+      if (options.terminationGraceMs && process.platform !== "win32") {
         // Keep the timeout error even if the supervisor exits during the cleanup grace.
         child.removeAllListeners("close");
-        try { process.kill(-child.pid, "SIGTERM"); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") { finish(error as Error); return; } }
+        try { signalGroup(pid, "SIGTERM"); }
+        catch (error) { finish(error as Error); return; }
         escalation = setTimeout(afterGrace, options.terminationGraceMs);
       } else afterGrace();
     }
@@ -152,7 +163,7 @@ export function runCommand(command: string, args: string[], options: CommandOpti
     function cancel(exitCode: number): void {
       clearTimeout(deadline);
       expire(() => {
-        try { killTree(); }
+        try { killTree(pid); }
         catch (error) { console.error(error); process.exit(1); }
         process.exit(exitCode);
       });
@@ -167,13 +178,8 @@ export function runCommand(command: string, args: string[], options: CommandOpti
     /** Refuse unlimited diagnostics from a misbehaving child. */
     function capture(chunk: Buffer, target: Buffer[]): void {
       bytes += chunk.length;
-      if (bytes > 64 * 1024 * 1024) {
-        // Same as hardExpire(): a cleanup failure (e.g. taskkill refused) must reject runCommand, not escape
-        // this data listener as an uncaught exception that skips the caller's finally cleanup.
-        try { killTree(); }
-        catch (error) { finish(error as Error); return; }
-        finish(new Error(`${command} exceeded the 64 MiB acceptance output budget`));
-      } else target.push(chunk);
+      if (bytes > OUTPUT_LIMIT) stop(new Error(`${command} exceeded the 64 MiB acceptance output budget`));
+      else target.push(chunk);
     }
     child.stdout.on("data", (chunk: Buffer) => capture(chunk, stdout));
     child.stderr.on("data", (chunk: Buffer) => capture(chunk, stderr));
