@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A strict import of a pipe waits for ever ([pm-csv-strict-pipe](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-strict-pipe.toon))
 - A CSV that is not UTF-8 loses its letters without a word ([pm-csv-lost-letters](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-lost-letters.toon))
 
 ### Removed
