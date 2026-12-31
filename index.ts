@@ -3303,7 +3303,7 @@ async function prepareCsvExport(
 
 export default {
   name: "pm-csv",
-  version: "2026.12.30",
+  version: "2026.12.31",
 
   activate(host: ExtensionApi) {
     const api = withRunningClient(host);
