@@ -23,7 +23,9 @@ export function withRunningClient(api: ExtensionApi): ExtensionApi {
 /** Resolve command attribution with the same option, environment and project precedence as pm. */
 export async function invocationAuthor(ctx: CommandHandlerContext): Promise<string> {
   const settings = await readSettings(ctx.pm_root);
-  return resolveAuthorIdentity(ctx.global.author, settings.author_default).author;
+  // A host older than the supported ones passes no global options. The capability check after this names the remedy.
+  const { global } = ctx as { global?: CommandHandlerContext["global"] };
+  return resolveAuthorIdentity(global?.author, settings.author_default).author;
 }
 
 /** Options that take no value. */
