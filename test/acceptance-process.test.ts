@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, resolve, join } from "node:path";
+import { delimiter, dirname, resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import {
@@ -77,7 +77,9 @@ test("a command that cannot start because too many files are open is reported as
     try { for (;;) files.push(openSync("/dev/null")); } catch { /* No more file can be opened. */ }
     await runCommand(process.execPath, ["-v"], { cwd: process.cwd(), timeoutMs: 60_000 }).catch(error => console.log(error.code, process.listenerCount("SIGTERM")));
     files.forEach(file => closeSync(file)); // The coverage file of this process needs one.`;
-  const { status, stdout, stderr } = spawnSync("sh", ["-c", 'ulimit -n 64; exec node "$@"', "sh", "--input-type=module", "-e", program], { cwd, encoding: "utf8", timeout: scaledBudget(20_000) });
+  // The node that runs this test comes first on the PATH, so its own path does not have to go through the shell.
+  const env = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].join(delimiter) };
+  const { status, stdout, stderr } = spawnSync("sh", ["-c", 'ulimit -n 64; exec node "$@"', "sh", "--input-type=module", "-e", program], { cwd, encoding: "utf8", env, timeout: scaledBudget(20_000) });
   assert.deepEqual([status, stdout], [0, "EMFILE 0\n"], stderr);
 });
 
