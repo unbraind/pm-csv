@@ -1,0 +1,22 @@
+id: pm-csv-strict-pipe
+title: A strict import of a pipe waits for ever
+description: "With --strict the source is read to its end for the check and then again for the import. A named pipe has no second writer, so the command waits for ever; other pipes are empty by then. Found in the review of #397."
+type: Issue
+status: closed
+priority: 3
+tags[1]: import
+created_at: "2026-12-31T02:23:15.416Z"
+updated_at: "2026-12-31T02:23:26.606Z"
+closed_at: "2026-12-31T02:23:26.559Z"
+completed_at: "2026-12-31T02:23:26.559Z"
+author: claude-orchestrator
+acceptance_criteria: The combination is refused at once with the way out; files work as before.
+resolution: "Check of the kind of the source before the strict validation, with a message that names the way out."
+expected_result: pm csv import --strict with a pipe ends at once with a reason.
+actual_result: "A test with a named pipe and no writer passes for both ways to import; before, it would wait."
+files[3]{path,scope}:
+  index.ts,project
+  README.md,project
+  test/text-encoding.test.ts,project
+close_reason: A strict import refuses a source that is not a regular file before it opens it.
+body: ""
