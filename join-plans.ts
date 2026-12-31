@@ -14,6 +14,7 @@ import type { CommitWorkspaceTransactionOptions, WorkspaceTransactionJournal, Wo
 import type { ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 import { assertCanonicalMutationIds, buildMutationIntent, mutationMessageBase, matchesMutationScope } from "./mutation-intent.ts";
 import { readTable } from "./table-schema.ts";
+import { invocationAuthor } from "./pm-call.ts";
 import { captureSettings, inSettingsTransaction, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsChangedIn, settingsDigest, useSettings, verifySettings, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { SettingsSnapshot } from "./settings-snapshot.ts";
 
@@ -594,7 +595,7 @@ export function registerJoinCommands(api: ExtensionApi): void {
         value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(ctx.args[0])));
       }
       catch (error) { throw joinRefusal(error, "csv_join_io", "Provide readable UTF-8 join input or saved plan JSON no larger than 32 MiB."); }
-      if (action === "apply") return { ...await applyJoins(ctx.pm_root, value, { author: (ctx.global["author"] as string | undefined) ?? "pm-csv" }) };
+      if (action === "apply") return { ...await applyJoins(ctx.pm_root, value, { author: await invocationAuthor(ctx) }) };
       const result = await previewJoins(ctx.pm_root, value);
       const output = ctx.options["output"] as string | undefined;
       if (output && result.plan) {

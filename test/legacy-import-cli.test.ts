@@ -1,3 +1,4 @@
+import "./support/isolated-environment.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -5,6 +6,7 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, syml
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { getHistoryPath, readHistoryEntries } from "@unbrained/pm-cli/sdk";
 
 /** Capture durable tracker files; host runtime read caches are disposable. */
 function snapshot(root: string): Record<string, string> {
@@ -16,7 +18,8 @@ function snapshot(root: string): Record<string, string> {
     }));
 }
 
-test("legacy CSV CLI shares native input, flags, errors and dry-run without git", () => {
+/** Install the built extension in a plain project and expose the pinned host. */
+function cliFixture() {
   const root = mkdtempSync(join(tmpdir(), "pm-csv-legacy-"));
   const repo = resolve(import.meta.dirname, "..");
   symlinkSync(join(repo, "node_modules"), join(root, "node_modules"), "dir");
@@ -25,22 +28,34 @@ test("legacy CSV CLI shares native input, flags, errors and dry-run without git"
   mkdirSync(bin);
   symlinkSync(process.execPath, join(bin, "node"));
   symlinkSync(resolve(repo, "node_modules/@unbrained/pm-cli/dist/cli.js"), join(bin, "pm"));
-  const env = { ...process.env, PATH: bin, HOME: root, PM_AUTHOR: "cli-regression", GIT_CEILING_DIRECTORIES: dirname(root) };
+  const env: NodeJS.ProcessEnv = { ...process.env, PATH: bin, HOME: root, GIT_CEILING_DIRECTORIES: dirname(root) };
+  delete env.PM_PATH;
+  delete env.PM_AUTHOR;
   /** Run the pinned host as a real process with no Git executable available. */
-  function pm(args: string[], timeout = 60_000) {
-    const result = spawnSync(join(bin, "pm"), ["--pm-path", tracker, ...args], { cwd: root, env, encoding: "utf8", timeout });
+  function pm(args: string[], timeout = 60_000, author?: string) {
+    const result = spawnSync(join(bin, "pm"), args, { cwd: root, env: { ...env, PM_AUTHOR: author }, encoding: "utf8", timeout });
     assert.equal(result.error, undefined);
     assert.equal(result.signal, null);
     assert.notEqual(result.status, null);
     return result;
   }
   try {
-    const initialized = pm(["init", "--defaults", "--agent-guidance", "skip", "--prefix", "fixture"]);
+    const initialized = pm(["init", "demo", "--author", "agent-a", "--defaults", "--agent-guidance", "skip"]);
     assert.equal(initialized.status, 0, initialized.stderr);
     const extension = join(tracker, "extensions/pm-csv");
     mkdirSync(extension, { recursive: true });
     cpSync(join(repo, "dist"), join(extension, "dist"), { recursive: true });
     cpSync(join(repo, "manifest.json"), join(extension, "manifest.json"));
+    return { root, tracker, pm };
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test("legacy CSV CLI shares native input, flags, errors and dry-run without git", () => {
+  const { root, tracker, pm } = cliFixture();
+  try {
     writeFileSync(join(root, "tasks.csv"), "Summary;Status\nLegacy fixture;Open\n");
     const flags = ["tasks.csv", "--delimiter", ";", "--auto-map", "--key", "title", "--strict"];
     const before = snapshot(tracker);
@@ -93,6 +108,60 @@ test("legacy CSV CLI shares native input, flags, errors and dry-run without git"
         assert.ok(!rows.some((item) => item.title === "Invalid" || item.title === "Filtered"));
       }
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CSV mutation commands use the same author precedence as pm create", async () => {
+  const { root, tracker, pm } = cliFixture();
+  /** Run a command and read its structured result. */
+  function run(args: string[], author?: string) {
+    const result = pm([...args, "--json"], 60_000, author);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return JSON.parse(result.stdout) as Record<string, unknown>;
+  }
+  try {
+    const seed = run(["create", "--title", "Seed"]).id as string;
+    for (const [title, options, author] of [
+      ["Ordinary import", [], undefined],
+      ["Atomic import", ["--atomic"], undefined],
+      ["Admitted import", ["--atomic", "--admission"], undefined],
+      ["Environment import", ["--atomic", "--admission"], "env-agent"],
+      ["Explicit import", ["--atomic", "--admission", "--author", "flag-agent"], "env-agent"],
+    ] as const) {
+      writeFileSync(join(root, "items.csv"), `title\n${title}\n`);
+      assert.equal(run(["csv", "import", "items.csv", ...options], author).imported, 1);
+    }
+
+    writeFileSync(join(root, "items.csv"), "title\nBundle import\n");
+    assert.equal(run(["csv", "bundle", "items.csv", "--columns", "title", "--output", "bundle"]).imported, 1);
+    writeFileSync(join(root, "joins.json"), JSON.stringify({ version: 1, tables: [
+      { name: "tasks", key: "key", csv: "key,title\na,Join import\n", fields: { title: "title" }, references: [] },
+    ] }));
+    assert.equal(run(["csv", "join", "preview", "joins.json", "--output", "reviewed.json"]).saved, true);
+    assert.equal(run(["csv", "join", "apply", "reviewed.json"]).applied, 1);
+
+    run(["csv", "checkout", "--ids", seed, "--output", "planning.csv"]);
+    const csv = join(root, "planning.csv");
+    writeFileSync(csv, readFileSync(csv, "utf8").replace("Seed", "Edited seed"));
+    assert.equal(run(["csv", "apply", "planning.csv"]).applied, 1);
+
+    const items = run(["list", "--all", "--full"]).items as { id: string; title: string }[];
+    const authors = Object.fromEntries(await Promise.all(items.map(async ({ id, title }) => {
+      const entries = await readHistoryEntries(getHistoryPath(tracker, id), id);
+      return [title, entries.at(-1)?.author];
+    })));
+    assert.deepEqual(authors, {
+      "Ordinary import": "agent-a",
+      "Atomic import": "agent-a",
+      "Admitted import": "agent-a",
+      "Environment import": "env-agent",
+      "Explicit import": "flag-agent",
+      "Bundle import": "agent-a",
+      "Join import": "agent-a",
+      "Edited seed": "agent-a",
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -34,7 +34,7 @@ import type {
   BulkItemMutation,
   ItemStatus as NativeItemStatus,
 } from "@unbrained/pm-cli/sdk";
-import { callPm, withRunningClient, type PmCall } from "./pm-call.ts";
+import { callPm, invocationAuthor, withRunningClient, type PmCall } from "./pm-call.ts";
 import { spawnPm } from "./running-pm.ts";
 
 
@@ -3353,7 +3353,7 @@ export default {
         const bundle = await importLineage(ctx.pm_root, table, {
           columns: columns.split(",").map(field => field.trim()) as LineageField[],
           fieldMap,
-          author: (ctx.global["author"] as string | undefined) ?? "pm-csv",
+          author: await invocationAuthor(ctx),
         });
         writeLineageBundle(output, bundle);
         return bundle.receipt;
@@ -3410,7 +3410,7 @@ export default {
           throw refusal;
         }
         return { ...await applyEditSession(ctx.pm_root, session, parseCSV(text), {
-          author: (ctx.global["author"] as string | undefined) ?? "pm-csv",
+          author: await invocationAuthor(ctx),
           dryRun: readBoolOption(ctx.options, "dry-run", "dryRun"),
         }) };
       },
@@ -3485,7 +3485,7 @@ export default {
 
         let res: ImportResult;
         try {
-          res = await withStatuses(ctx.pm_root, () => executeLoggedCsvImport(
+          res = await withStatuses(ctx.pm_root, async () => executeLoggedCsvImport(
             "Reading CSV from:",
             ctx.pm_root,
             absolutePath,
@@ -3493,7 +3493,7 @@ export default {
             // Use the host-bound coordinator so a copied extension never
             // resolves a second CLI/SDK through its own module tree.
             ctx.sdk?.commitWorkspaceTransaction,
-            (ctx.global?.author as string | undefined) ?? undefined,
+            invocation.options.atomic ? await invocationAuthor(ctx) : undefined,
           ));
         } catch (err: unknown) {
           if (err instanceof CommandError || err instanceof AdmissionRefusal) throw err;
