@@ -2,14 +2,19 @@ id: pm-csv-hidden-coverage-gaps
 title: Test or remove the code that no test ran
 description: "The coverage gate reports 100 percent, but Node hides code that never ran when it merges the coverage of child processes. A reading of the raw coverage files of 30 December names 23 places: 11 in index.ts and 12 in scripts/acceptance-process.ts, scripts/packed-custom-fields.ts and scripts/prepare-release-version.ts."
 type: Chore
-status: open
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-30T23:19:00.814Z"
-updated_at: "2026-12-31T00:29:13.783Z"
+updated_at: "2026-12-31T00:40:37.913Z"
+closed_at: "2026-12-31T00:40:37.835Z"
+completed_at: "2026-12-31T00:40:37.835Z"
 author: claude-agent
 estimated_minutes: 180
 acceptance_criteria: "Each of the 23 places is tested, repaired, or removed because it cannot happen; the reading of the raw coverage files names no place any more; no existing test expectation is changed"
+resolution: "Tests for the reachable spots, a reason in every failed rollback message, EMFILE reported by the acceptance runner, and removal of what cannot run."
+expected_result: No spot of pm-csv that no test process ran; message texts and existing expectations stay.
+actual_result: "24 files, 0 gaps; CI passes on Node 22 and 26."
 comments[2]{created_at,author,text}:
   "2026-12-30T23:57:48.803Z",claude-agent,"Decisions for the 23 places.\n\nRepaired:\n- compensateCreate printed no reason when the close or the removal of the markers was killed, overran its buffer, or failed without an error text. Both messages now use failureReason: how the process ended, else what pm wrote, else which command failed.\n- runCommand of the acceptance runner reported \"Cannot read properties of undefined (reading 'on')\" with too many open files, and the process then crashed on an error event that nobody handled. A command that did not start is now rejected with its own error before a timer or a signal handler exists.\n\nRemoved, because it cannot happen:\n- \"(none)\" in the message about a missing --key column: the check before it has found the title column, so the list has an entry.\n- The kill without a process number: runCommand returns before that, see above.\n- String(err) twice: errorMessage does the same and has a test.\n\nKept and tested:\n- The texts for a pm that fails without an error text (list, update, close, the close of an orphan). One function replaces the repeated expressions of the writing commands. The texts are the same; new is only that a reason on the standard output is shown when the error output is empty. The list does not do that, because its output can be the whole tracker.\n- \"(none)\" for a missing title column: importCSV takes a map with an empty name from a program, although --map refuses it.\n- csv_source in a preview.\n- taskkill: package.json, the scripts and docs/ci-tiers.md support Windows. killTree takes the platform as a parameter, so Linux runs the call with a small program named taskkill.\n- A kill that fails after a deadline, a cancellation or too much output, and the limit of 64 MiB.\n- packed-custom-fields.ts and prepare-release-version.ts ran only as copies in other folders. Tests now also run them from this checkout.\n\nNo existing test expectation changed.\n"
   "2026-12-30T23:57:50.603Z",claude-agent,"Proof: 25 single changes, each made at least one new test fail, and the file was restored after each.\n\nacceptance-process.ts: the early return of a command that did not start; the taskkill branch; the error of taskkill; the output limit; the kill before a rejection; the three catches (deadline and output, SIGTERM to a nested runner, cancellation); the rethrow of a failed signal.\nindex.ts: both texts of a failed list; the three parts of failureReason; its three uses in update, close and the close of an orphan; the old texts of both compensation messages; csv_source; \"(none)\".\npacked-custom-fields.ts: the registration of the fields; the title check; the boolean cell. The conversions of number and list cells can be left out without a failure, because pm converts them by the type of the field.\nprepare-release-version.ts: the start as a program.\n\nMeasurement: gate=0, 533 tests, 24 file(s), 0 gap(s).\n"
@@ -23,4 +28,5 @@ files[7]{path,scope}:
   test/release-runtime-version.test.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   npm run build && node --test test/acceptance-process.test.ts test/atomic.test.ts test/commands.test.ts test/release-runtime-version.test.ts,project,claude-agent,"2026-12-30T23:57:32.727Z",local_mutation,test/hidden-coverage-gaps
+close_reason: "All 23 spots are tested, repaired or removed; the measurement reports gate=0 and 0 gaps."
 body: ""
