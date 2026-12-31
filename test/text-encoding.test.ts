@@ -77,6 +77,17 @@ test("a streamed pipe is read once, so the rows before a wrong letter stay", { s
   assert.deepEqual(await titles(), ["Before", "Größe"]);
 });
 
+test("a strict import of a pipe is refused at once instead of waiting for ever", { skip: process.platform === "win32" }, async (t) => {
+  const { root, run, titles } = await fixture(t);
+  const pipe = join(root, "pipe");
+  execFileSync("mkfifo", [pipe]);
+  // Nobody writes into the pipe: the command must not even open it.
+  for (const [source, stream] of [[pipe, false], [pipe, true], [root, true]] as const) {
+    await assert.rejects(run("csv import", source, { strict: true, stream }), (error: Error) => error.message.startsWith(`--strict needs a regular file, because it reads the source twice, and ${source} is none.`));
+  }
+  assert.deepEqual(await titles(), []);
+});
+
 test("an edited checkout and the input of a bundle in another encoding are refused", async (t) => {
   const { root, client, run, titles } = await fixture(t);
   await client.create({ type: "Task", title: "Größe" });

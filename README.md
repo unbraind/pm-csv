@@ -136,7 +136,7 @@ canonicalization, preserving literal strings such as `none`.
 | `--status <filter>` | string | — | Import **only** rows whose (normalized) status matches; non-matching rows are skipped |
 | `--type <type>` | string | — | Import **only** rows whose type matches (case-insensitive) |
 | `--priority <n>` | integer | — | Import **only** rows whose integer priority equals this value |
-| `--strict` | boolean | false | Abort before writing if validation finds missing titles, unknown statuses, invalid/out-of-range priorities, or duplicate mapped columns |
+| `--strict` | boolean | false | Abort before writing if validation finds missing titles, unknown statuses, invalid/out-of-range priorities, or duplicate mapped columns. Needs a file: a pipe can be read only once and is refused |
 | `--dry-run` | boolean | false | Preview what would be imported without writing any data |
 | `--admission` | boolean | false | Finish bounded full validation and enforce atomic row/byte budgets before application; requires `--atomic` |
 | `--atomic` | boolean | false | Use one SDK-coordinated, crash-recoverable transaction. On failure, attempt best-effort create compensation; pre-existing updates restore captured prior values unless a conflict prevents safe compensation. Inspect and reconcile any marked orphan before retrying. Incompatible with `--stream` |
