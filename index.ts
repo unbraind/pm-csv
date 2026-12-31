@@ -2949,7 +2949,7 @@ function strictValidationIssues(report: CsvValidateReport): string[] {
 function assertStrictImportReady(filePath: string, opts: CsvValidateOptions): CsvValidateReport {
   // The check reads the source to its end, so the import would wait for ever at a pipe, or find nothing in it.
   if (!statSync(filePath).isFile()) {
-    throw new CommandError("--strict reads the source twice, and a pipe can be read only once. Save it to a file and import that.", EXIT_CODE.USAGE);
+    throw new CommandError(`--strict needs a regular file, because it reads the source twice, and ${filePath} is none. Save other input, such as a pipe, to a file and import that.`, EXIT_CODE.USAGE);
   }
   const report = validateCSV(filePath, opts);
   const strictIssues = strictValidationIssues(report);

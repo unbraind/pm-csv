@@ -82,7 +82,9 @@ test("a strict import of a pipe is refused at once instead of waiting for ever",
   const pipe = join(root, "pipe");
   execFileSync("mkfifo", [pipe]);
   // Nobody writes into the pipe: the command must not even open it.
-  for (const stream of [false, true]) await assert.rejects(run("csv import", pipe, { strict: true, stream }), /--strict reads the source twice, and a pipe can be read only once\./);
+  for (const [source, stream] of [[pipe, false], [pipe, true], [root, true]] as const) {
+    await assert.rejects(run("csv import", source, { strict: true, stream }), (error: Error) => error.message.startsWith(`--strict needs a regular file, because it reads the source twice, and ${source} is none.`));
+  }
   assert.deepEqual(await titles(), []);
 });
 
