@@ -71,11 +71,13 @@ test("acceptance runner captures output and status and reports spawn failures", 
 
 test("a command that cannot start because too many files are open is reported as such", { skip: process.platform === "win32" }, () => {
   // Without a free descriptor the child has neither a process nor pipes.
-  const program = `import { openSync } from "node:fs";
+  const program = `import { closeSync, openSync } from "node:fs";
     import { runCommand } from "./scripts/acceptance-process.ts";
-    try { for (;;) openSync("/dev/null"); } catch { /* No more file can be opened. */ }
-    await runCommand(process.execPath, ["-v"], { cwd: process.cwd(), timeoutMs: 60_000 }).catch(error => console.log(error.code, process.listenerCount("SIGTERM")));`;
-  const { status, stdout, stderr } = spawnSync("sh", ["-c", 'ulimit -n 64; exec "$0" "$@"', process.execPath, "--input-type=module", "-e", program], { cwd, encoding: "utf8", timeout: scaledBudget(20_000) });
+    const files = [];
+    try { for (;;) files.push(openSync("/dev/null")); } catch { /* No more file can be opened. */ }
+    await runCommand(process.execPath, ["-v"], { cwd: process.cwd(), timeoutMs: 60_000 }).catch(error => console.log(error.code, process.listenerCount("SIGTERM")));
+    files.forEach(file => closeSync(file)); // The coverage file of this process needs one.`;
+  const { status, stdout, stderr } = spawnSync("sh", ["-c", 'ulimit -n 64; exec node "$@"', "sh", "--input-type=module", "-e", program], { cwd, encoding: "utf8", timeout: scaledBudget(20_000) });
   assert.deepEqual([status, stdout], [0, "EMFILE 0\n"], stderr);
 });
 
