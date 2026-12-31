@@ -2,13 +2,11 @@ id: pm-csv-hidden-coverage-gaps
 title: Test or remove the code that no test ran
 description: "The coverage gate reports 100 percent, but Node hides code that never ran when it merges the coverage of child processes. A reading of the raw coverage files of 30 December names 23 places: 11 in index.ts and 12 in scripts/acceptance-process.ts, scripts/packed-custom-fields.ts and scripts/prepare-release-version.ts."
 type: Chore
-status: in_progress
+status: open
 priority: 2
 tags: []
 created_at: "2026-12-30T23:19:00.814Z"
-updated_at: "2026-12-30T23:58:50.996Z"
-assignee: claude-agent
-claim_principal: claude-agent
+updated_at: "2026-12-31T00:29:13.783Z"
 author: claude-agent
 estimated_minutes: 180
 acceptance_criteria: "Each of the 23 places is tested, repaired, or removed because it cannot happen; the reading of the raw coverage files names no place any more; no existing test expectation is changed"
