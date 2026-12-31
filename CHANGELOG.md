@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- A CSV that is not UTF-8 loses its letters without a word ([pm-csv-lost-letters](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-lost-letters.toon))
+
 ### Removed
 
 - Test or remove the code that no test ran ([pm-csv-hidden-coverage-gaps](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/chores/pm-csv-hidden-coverage-gaps.toon))
