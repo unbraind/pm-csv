@@ -8,6 +8,7 @@ import type { PmSettings } from "@unbrained/pm-cli/sdk";
 import type { ImportRowFilter } from "./index.ts";
 import { readPinnedSettings, verifySettings, withSettings } from "./settings-snapshot.ts";
 import { mutationMessageBase } from "./mutation-intent.ts";
+import { EncodingError, textDecoder } from "./text-encoding.ts";
 import { StreamingCSVParser, IMPORT_COLUMNS, POSITIONAL_COLUMNS, resolveDelimiter, resolveEncoding, stripBOM, parseFieldMap,
   resolveImportFieldMap, applyFieldMap, validateFieldMapTargets, checkMapSourcesPresent, validateParsedCSV, strictValidationIssues, readBoolOption } from "./index.ts";
 
@@ -277,7 +278,7 @@ async function scan(pmRoot: string, file: string, opts: Required<AdmissionOption
     await diagnostics.onBoundary?.("opened");
     const buffer = Buffer.alloc(16384);
     const hash = createHash("sha256");
-    const decoder = new TextDecoder(opts.encoding === "utf8" ? "utf-8" : opts.encoding === "utf16le" ? "utf-16le" : opts.encoding === "latin1" ? "windows-1252" : opts.encoding, { fatal: true, ignoreBOM: true });
+    const decode = textDecoder(opts.encoding);
     let first = true, complete = true, readBytes = 0;
     try {
       for (;;) {
@@ -287,18 +288,19 @@ async function scan(pmRoot: string, file: string, opts: Required<AdmissionOption
         readBytes += bytes.length;
         if (readBytes > opts.maxSourceBytes) throw new RangeError("csv_source_limit");
         hash.update(bytes);
-        let text = opts.encoding === "latin1" ? bytes.toString("latin1") : decoder.decode(bytes, { stream: true });
+        let text = decode(bytes);
         if (first) { text = stripBOM(text); first = false; }
         parser.push(text);
         await diagnostics.onBoundary?.("read");
       }
-      parser.push(decoder.decode());
+      parser.push(decode());
       parser.end();
     } catch (error) {
       if (error === stop) complete = false;
       else if (error instanceof AdmissionRefusal) throw error;
       else throw new AdmissionRefusal(error instanceof RangeError ? "csv_admission_limit" : "csv_admission_invalid",
-        "Correct encoding/quoting or reduce field, record and column widths to the declared limits; scan stopped before any mutation.");
+        error instanceof EncodingError ? `${error.message} The scan stopped before any mutation.`
+          : "Correct encoding/quoting or reduce field, record and column widths to the declared limits; scan stopped before any mutation.");
     }
     await diagnostics.onBoundary?.("validated");
     const after = await handle.stat({ bigint: true });
