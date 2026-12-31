@@ -1,0 +1,23 @@
+id: pm-csv-project-author
+title: Imports and applied plans record pm-csv although the project has a default author
+description: "Admitted imports, atomic imports, bundles, join apply and spreadsheet apply recorded pm-csv when --author was missing. pm looks at PM_AUTHOR and at the default author of the project first. The new test found five wrong authors in the history with the old code."
+type: Issue
+status: closed
+priority: 2
+tags[1]: author
+created_at: "2026-12-31T16:07:05.096Z"
+updated_at: "2026-12-31T16:07:11.648Z"
+closed_at: "2026-12-31T16:07:11.628Z"
+completed_at: "2026-12-31T16:07:11.628Z"
+author: claude-orchestrator
+acceptance_criteria: "These commands record the author that pm create records in the same project: --author, PM_AUTHOR, then the default author of the project."
+resolution: invocationAuthor in pm-call.ts.
+expected_result: The history names the author of the project.
+actual_result: "The test with the real CLI compares each command with pm create for the option, the environment and the project default."
+files[4]{path,scope}:
+  index.ts,project
+  join-plans.ts,project
+  pm-call.ts,project
+  test/legacy-import-cli.test.ts,project
+close_reason: All five commands resolve the author through resolveAuthorIdentity of the SDK.
+body: ""

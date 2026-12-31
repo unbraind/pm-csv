@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Make the npm README executable end to end ([pm-csv-geba](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-geba.toon))
+- Imports and applied plans record pm-csv although the project has a default author ([pm-csv-project-author](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-project-author.toon))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Fixed
