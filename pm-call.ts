@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SpawnSyncReturns } from "node:child_process";
-import { parseTags, preserveMutationStdinTokenFields, type PmClient } from "@unbrained/pm-cli/sdk";
+import { parseTags, preserveMutationStdinTokenFields, readSettings, resolveAuthorIdentity, type PmClient } from "@unbrained/pm-cli/sdk";
 import type { CommandDefinition, CommandHandlerContext, ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 import { spawnPm } from "./running-pm.ts";
 
@@ -18,6 +18,12 @@ export function withRunningClient(api: ExtensionApi): ExtensionApi {
     const { run } = command;
     api.registerCommand({ ...command, run: (context: CommandHandlerContext) => throughClient(context.sdk?.client, () => run!(context)) });
   }) as ExtensionApi["registerCommand"] };
+}
+
+/** Resolve command attribution with the same option, environment and project precedence as pm. */
+export async function invocationAuthor(ctx: CommandHandlerContext): Promise<string> {
+  const settings = await readSettings(ctx.pm_root);
+  return resolveAuthorIdentity(ctx.global.author, settings.author_default).author;
 }
 
 /** Options that take no value. */

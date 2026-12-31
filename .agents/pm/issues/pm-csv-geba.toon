@@ -1,0 +1,25 @@
+id: pm-csv-geba
+title: Make the npm README executable end to end
+description: "Walk the published CSV guide in an isolated plain project, fix defects encountered in the demo, and verify the README against the packed artifact."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-31T15:57:20.472Z"
+updated_at: "2026-12-31T16:03:18.557Z"
+author: codex-sol
+comments[3]{created_at,author,text}:
+  "2026-12-31T15:57:38.470Z",codex-sol,"The published README reproduced 11 command failures. The admission, schema, atomic, hierarchy and join examples name files the guide never creates. I will reuse one exported CSV and check author attribution and failure messages through the real CLI."
+  "2026-12-31T16:01:07.586Z",codex-sol,"The revised six-block README completed with zero failures against the published package. An independent real-CLI regression against the original code confirmed that admitted import, bundle, join apply and spreadsheet apply wrote pm-csv when the project author was agent-a. Admitted import also ignored PM_AUTHOR; the explicit option and ordinary CSV imports already worked. Use the host SDK author resolver at the command boundary and retain the programmatic import defaults."
+  "2026-12-31T16:03:15.227Z",codex-sol,"The original published walk reported 11 failures across 10 blocks; the final packed README walk completed all six blocks without failure. The archive was built with npm run build and npm pack --ignore-scripts. A local copy of the walker installed the archive and activated its extracted package in the demo. npm run build:test passed. The linked focused run passed 11 tests. With the original implementation the new CLI regression failed on the five incorrect history authors; with the author resolver in place it passed. The final README assertions passed without test expectation changes."
+files[5]{path,scope}:
+  index.ts,project
+  join-plans.ts,project
+  pm-call.ts,project
+  README.md,project
+  test/legacy-import-cli.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/legacy-import-cli.test.ts test/packaging.test.ts,project,codex-sol,"2026-12-31T16:01:12.331Z",local_mutation,docs/readme-walk
+docs[1]{path,scope}:
+  README.md,project
+body: ""

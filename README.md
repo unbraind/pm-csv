@@ -1,39 +1,30 @@
 # pm-csv
 
-CSV importer and exporter for [pm-cli](https://github.com/unbraind/pm-cli).
-
-Import pm items from a CSV file, export them back out, or wire up a programmatic `csv-import` importer.
-
-The extension requires the pm CLI compatibility floor declared in
-`package.json` and `manifest.json`. Development and release gates use the exact
-pm CLI/SDK, pm-ops and pm-changelog versions in `package.json`, verified against
-`package-lock.json` and installed package metadata so host behavior stays reproducible.
-
----
+pm-csv lets [pm-cli](https://github.com/unbraind/pm-cli) users import spreadsheet rows as work items and export items as CSV. It also provides a programmatic importer.
 
 ## Installation
 
-```bash
-pm package install npm:pm-csv --global
-```
-
-> The `npm:` prefix is required. A bare `pm package install pm-csv` resolves only a local
-> directory or a bundled alias, never the registry, and a
-> `github.com/unbraind/pm-csv` source cannot work either — pm copies a GitHub
-> source as-is without building it, and this repository does not commit `dist/`.
-
-Or install per-project:
+Open a new terminal in a folder outside any pm project and any Git repository, and use it for every block in this guide.
 
 ```bash
-pm package install npm:pm-csv --project
+unset PM_PATH PM_AUTHOR
+mkdir pm-csv-demo && cd pm-csv-demo &&
+  pm init demo --author agent-a --defaults --agent-guidance skip &&
+  pm package install npm:pm-csv --project
 ```
 
----
+To repeat the guide, delete `pm-csv-demo`, open a new terminal and start again with the setup.
+Use the `npm:` prefix to install the built package from the registry. For a global install, use `pm package install npm:pm-csv --global`.
 
-## Without git
+This block prepares the demo by creating an item and exporting it to a CSV file.
 
-CSV validation, import, export, and configured importers work in a plain pm
-tracker without a Git repository. None of these commands requires Git.
+```bash
+pm create --title "Draft release notes"
+pm csv export --columns title,status,priority --output tasks.csv
+```
+
+Copy the `id` value from the `pm create` output to look up that item with `pm get <id>`.
+For a real import, use your own CSV in place of `tasks.csv`.
 
 ## Commands
 
@@ -50,11 +41,14 @@ tracker without a Git repository. None of these commands requires Git.
 
 ### Bounded import admission
 
-```sh
-pm csv admit large.csv --initial-rows 1000 --json
-pm csv admit large.csv --json
-pm csv import reviewed.csv --atomic --admission --json
+```bash
+pm csv admit tasks.csv --json
+pm csv import tasks.csv --atomic --admission --key title --json
 ```
+
+Use `--initial-rows 1000` with `admit` to inspect a prefix of a large file.
+Add `--dry-run` to preview without writing. The first keyed import creates a CSV
+copy of the demo item. The original seed item has no CSV key.
 
 Full admission reports exact row counts, column widths, mutation upper bounds
 and explicit resource limits. Initial observations report prefix counts and never
@@ -64,7 +58,7 @@ import guard finishes full validation and binds the captured source bytes before
 any mutation, so an invalid final row refuses the entire admitted import.
 
 The typed SDK, limit/refusal tables and an example are in
-[bounded import admission](docs/import-admission.md). All admission commands work
+[bounded import admission](https://github.com/unbraind/pm-csv/blob/main/docs/import-admission.md). All admission commands work
 without git. SDK transaction coordination does not isolate ordinary SDK/CLI
 writers; the remaining target read/write window is documented there.
 
@@ -77,12 +71,15 @@ is retained in a version 1 JSON artifact; agent receipts contain compact counts
 and a revision hash, with native TOON/JSON output.
 
 ```bash
-pm csv schema describe backlog.csv --delimiter semicolon --auto-map --output backlog.schema.json
-pm csv schema preview backlog.csv --schema backlog.schema.json --json
-pm csv schema import backlog.csv --schema backlog.schema.json --key title --json
+pm csv schema describe tasks.csv --output tasks.schema.json
+pm csv schema preview tasks.csv --schema tasks.schema.json --json
+pm csv schema import tasks.csv --schema tasks.schema.json --key title --json
 ```
 
-These commands work without git. See the [protocol and typed SDK example](docs/table-schema.md)
+The schema import updates the CSV copy using the same key. Use `--delimiter
+semicolon` or `--auto-map` with `describe` for semicolon-separated files or
+familiar alternate headers.
+See the [protocol and typed SDK example](https://github.com/unbraind/pm-csv/blob/main/docs/table-schema.md)
 for domain rules, artifact review, size limits, refusals and partial-write boundaries.
 
 ### `pm csv import <file>`
@@ -94,18 +91,11 @@ count, imported/updated/skipped counts, and row errors. Non-atomic imports
 continue with later rows; successful writes remain in the tracker. This also
 applies to `csv-import import` and configured importers.
 
-```
-pm csv import tasks.csv
-pm csv import backlog.csv --delimiter ';'
-pm csv import data.tsv --delimiter tab
-pm csv import jira.csv --auto-map              # infer common aliases (summary->title, owner->assignee)
-pm csv import jira.csv --map 'Summary=title,Owner=assignee'
-pm csv import items.csv --key title         # idempotent re-import (no duplicates)
-pm csv import legacy.csv --encoding latin1  # "CSV" of older Excel versions; not needed for "CSV UTF-8"
-pm csv import sprint12.csv --source 'jira-export-2026-06'
-pm csv import vendor.csv --strict       # fail before writing on bad row data
-pm csv import items.csv --dry-run
-pm csv import tasks.csv --atomic   # SDK-coordinated, crash-recoverable import
+Validate the demo CSV, then re-import it with the same key to update the CSV copy.
+
+```bash
+pm csv validate tasks.csv --json
+pm csv import tasks.csv --key title --strict
 ```
 
 **Column ownership on keyed updates:** an absent header means “do not touch”.
@@ -137,9 +127,14 @@ canonicalization, preserving literal strings such as `none`.
 | `--type <type>` | string | — | Import **only** rows whose type matches (case-insensitive) |
 | `--priority <n>` | integer | — | Import **only** rows whose integer priority equals this value |
 | `--strict` | boolean | false | Abort before writing if validation finds missing titles, unknown statuses, invalid/out-of-range priorities, or duplicate mapped columns. Needs a file: a pipe can be read only once and is refused |
+| `--skip-headers` | boolean | false | Read a file without a header row using the standard positional order shown by `pm csv import --help` |
+| `--stream` | boolean | false | Read rows incrementally. Incompatible with `--atomic` |
 | `--dry-run` | boolean | false | Preview what would be imported without writing any data |
 | `--admission` | boolean | false | Finish bounded full validation and enforce atomic row/byte budgets before application; requires `--atomic` |
 | `--atomic` | boolean | false | Use one SDK-coordinated, crash-recoverable transaction. On failure, attempt best-effort create compensation; pre-existing updates restore captured prior values unless a conflict prevents safe compensation. Inspect and reconcile any marked orphan before retrying. Incompatible with `--stream` |
+
+Use `--encoding latin1` for Windows-1252 exports from older versions of Excel.
+Excel's “CSV UTF-8” export uses the default encoding.
 
 #### Strict import gate
 
@@ -155,7 +150,7 @@ file cannot partially mutate the pm store.
 By default, `csv import` creates items one row at a time. If a row fails
 mid-import, the rows already written stay in the tracker — a partial,
 non-atomic state — and concurrent agents can interleave writes. `--atomic`
-(requires pm-cli **>= 2026.7.19**) wraps the whole row set in a single
+wraps the whole row set in a single
 `commitWorkspaceTransaction` primitive: mutations are serialized under one
 workspace writer lock and recorded in a crash-recoverable journal.
 
@@ -171,7 +166,7 @@ workspace writer lock and recorded in a crash-recoverable journal.
   side effects. A second guarded phase preserves stored empty fields that the
   SDK canonicalizes away; its completion receipt makes that phase resumable.
   Only `updated_at` advances to record the compensation. See
-  [the compensation design and validation](docs/atomic-compensation.md).
+  [the compensation design and validation](https://github.com/unbraind/pm-csv/blob/main/docs/atomic-compensation.md).
 - **Concurrent writer safety:** compensation checks the history boundary and
   current state while holding the SDK item lock. Any intervening mutation
   outside this batch refuses restoration, including edits to unrelated fields.
@@ -215,10 +210,8 @@ workspace writer lock and recorded in a crash-recoverable journal.
   before a fresh attempt; it is never treated as a completed row.
   A failed compensation reports remaining work for operator reconciliation.
 
-```bash
-pm csv import tasks.csv --atomic            # resumes an unchanged interrupted import
-pm csv import tasks.csv --atomic --source q2 # provenance still recorded
-```
+Run the same `--atomic` command to resume an unchanged interrupted import.
+Use `--source q2` to record a provenance label.
 
 #### Row filtering on import
 
@@ -226,13 +219,8 @@ pm csv import tasks.csv --atomic --source q2 # provenance still recorded
 are created — non-matching rows are skipped, never written. They mirror the
 `csv export` filter semantics exactly (status is normalized through the same
 alias table, so `--status open` matches a row whose status cell is `todo`).
-Multiple criteria are ANDed. The result reports how many rows were filtered out:
-
-```
-pm csv import tasks.csv --status open               # import open rows only
-pm csv import tasks.csv --type Feature --priority 1 # AND: Feature *and* priority 1
-# → Imported 1, updated 0, skipped 5 (5 filtered out).
-```
+Combine flags to require every criterion, for example `--type Feature --priority 1`.
+The result reports how many rows the filters skipped.
 
 **Required column:** `title`
 
@@ -245,13 +233,6 @@ pm csv import tasks.csv --type Feature --priority 1 # AND: Feature *and* priorit
 Parse a CSV and report data-quality issues **without importing**. Exits non-zero
 (usage error) when there is a structural problem (no `title` column after `--map`
 or an empty file); otherwise exits `0` even when it reports row-level warnings.
-
-```
-pm csv validate tasks.csv
-pm csv validate jira.csv --map 'Summary=title'
-pm csv validate jira.csv --auto-map
-pm csv validate data.tsv --delimiter tab --json
-```
 
 The report includes: row count, detected columns, mapped columns (after `--map`),
 whether the required `title` column is present, duplicate mapped columns, and
@@ -286,13 +267,9 @@ read-output, and unreadable-item receipts tracked in pm-cli issue 1078. A
 partial or unverifiable workspace therefore fails closed instead of exporting
 missing rows, creating duplicate upserts, or reapplying an atomic import.
 
-```
-pm csv export
-pm csv export --output items.csv
-pm csv export --output backlog.csv --delimiter ';'
-pm csv export --status open --output todos.csv
-pm csv export --type Feature --output features.csv
-pm csv export --excel --output for-excel.csv
+```bash
+pm csv export --all-fields --excel --output for-excel.csv
+pm csv-export export --columns title,priority
 ```
 
 **Flags**
@@ -332,11 +309,6 @@ missing or malformed optional files follow the SDK's fallback rules. The SDK
 initializes missing runtime schema files as it does for host commands; complete
 schema files stay unchanged.
 Both discovery APIs are available at the declared host floor.
-
-```bash
-pm csv export --all-fields --output full.csv
-# header gains your custom columns, e.g. …,updated_at,story_points,team
-```
 
 ---
 
@@ -424,9 +396,10 @@ leaves the day out with every version of pm.
 
 A `parent`, `blocked_by` or `blockers` cell that holds the `id` of a row in the file means
 that row. So an export keeps its hierarchy and its blockers in another tracker, where
-every item gets a new id. A table of another tool can use its own keys:
+every item gets a new id. For a CSV from another tool, map its key columns to the
+corresponding pm fields. Use the actual file and headers from your export.
 
-```sh
+```text
 pm csv import issues.csv --map "Issue key=id,Parent key=parent,Blocked by=blockers"
 ```
 
@@ -507,6 +480,11 @@ no-op without breaking any other behavior.
 
 ## Building
 
+In a source checkout, run `npm ci` and then `npm run build` to generate `dist/`.
+The extension's host floor is in `package.json` and `manifest.json`. The exact
+pm CLI/SDK, pm-ops and pm-changelog development pins are in `package.json` and
+`package-lock.json`.
+
 `npm run accept:packed` packs the real artifact and exercises strict CSV import
 plus complete CSV export in fresh npm/npx and Bun/bunx projects on the pinned
 development host, and in npm/npx on the declared minimum host. It is mandatory
@@ -521,26 +499,7 @@ non-git tracker; SDK reads compare every custom value with the source tracker.
 This SDK adapter roundtrip does not certify custom-column support in the legacy
 `pm csv import` command, whose supported columns are listed above.
 
-```bash
-npm install
-npm run build   # runs tsc → dist/
-```
-
-TypeScript version pinned in `package.json`, ES2022 target, NodeNext module resolution, strict mode. The runtime dependency is `@toon-format/toon`.
-
----
-
-
-## Exporter & column selection (added)
-
-`pm csv export` and the native `pm csv-export export` both accept `--columns` to pick and order columns:
-
-```bash
-pm csv export --columns id,title,status --output todos.csv
-pm csv-export export --columns title,priority      # native export pipeline
-```
-
-Valid columns: id, title, type, status, priority, tags, deadline, body, parent, assignee, sprint, release, blocked_by, csv_source, created_at, updated_at, description, blockers, close_reason, completed_at, blockers.
+TypeScript targets ES2022 with NodeNext module resolution and strict mode. The runtime dependency is `@toon-format/toon`.
 
 ## License
 
@@ -548,7 +507,7 @@ MIT
 
 ## Release Automation
 
-This package is release-ready for GitHub, npm, and Bun-compatible installs. CI runs type checking, build, production dependency audit, package packing, Bun install verification, and pm-changelog validation. The daily release workflow publishes only when commits exist after the latest release tag and uses pm-changelog to generate CHANGELOG.md and GitHub release notes.
+CI runs type checking, build, production dependency audit, package packing, Bun install verification, and pm-changelog validation. The daily release workflow publishes only when commits exist after the latest release tag and uses pm-changelog to generate CHANGELOG.md and GitHub release notes.
 
 ## Multi-agent merge safety
 
@@ -558,7 +517,7 @@ tracker edits merge cleanly instead of hard-conflicting. The driver **definition
 per-clone Git config; `npm install` / `npm ci` wires them automatically via the `prepare` script, `scripts/prepare-merge-driver.ts`: a launcher delegating to the installed pm-ops public installer entry. Tests verify the installer behavior rather than comparing version-specific template bytes. It runs pm-ops's installer, which calls `pm merge install` when the `pm` CLI is on `PATH` and skips with a notice when it is not. A production install of a clone (`npm ci --omit=dev`) has no `pm-ops`, so the launcher skips with one notice, while a stale or broken `pm-ops` fails the install. Registry installs of this package never run `prepare`. Being Node-based, it behaves identically on POSIX shells and Windows `cmd.exe`. To (re)run manually: `npm run merge:install`.
 
 After merging a branch that touched `.agents/pm/`, reconcile any residual history-hash drift with
-**`pm merge reconcile`** (pm-cli ≥ 2026.7.22): preview with `pm merge reconcile --dry-run`, apply with
+**`pm merge reconcile`**: preview with `pm merge reconcile --dry-run`, apply with
 `pm merge reconcile --message "post-merge reconcile"`, then confirm with `pm validate`, which scans the
 whole tracker and flags remaining history drift across **every** affected item (`pm merge reconcile`
 itself lists each affected stream in its output; `pm history --verify <id>` spot-checks one item). The field-aware driver already unions every author's
@@ -576,7 +535,7 @@ current tracker values, refuses conflicting changes before application, and
 preserves changes to unedited fields. Identical retries write no item/history
 records, including for terminal keyed items.
 
-See the [protocol and CLI/typed SDK example](docs/spreadsheet-roundtrip.md) for
+See the [protocol and CLI/typed SDK example](https://github.com/unbraind/pm-csv/blob/main/docs/spreadsheet-roundtrip.md) for
 editable fields, read-only status, bounded refusals, concurrency and recovery
 boundaries. This edit-session protocol reuses the existing SDK coordinator and
 CSV compensation; legacy keyed import remains a separate command.
@@ -585,7 +544,7 @@ Native item mutations use the SDK's persistence fence, which refuses a lost lock
 generation with `lock_lost` or a changed document with `stale_revision`. Checkout
 and compensation snapshots verify their SDK lease before returning. Raw
 representation restoration and its append-only completion receipt share one
-`acquireLockLease().fence()` boundary. The supported host floor is 2026.11.5;
+`acquireLockLease().fence()` boundary.
 [pm-cli issue 1549](https://github.com/unbraind/pm-cli/issues/1549) is fixed in the
 SDK. Separate-process takeover and post-callback delay regressions cover these
 boundaries; elapsed-time safety margins are no longer used.
@@ -604,7 +563,7 @@ Only explicitly permitted fields leave the source. Correct the rejected file
 and import it into a fresh bundle: successful rows are excluded, and stable
 keys make unchanged retries idempotent. The compact TOON/JSON receipt reports
 counts; artifacts include SHA-256 checksums. See the [protocol and worked
-example](docs/row-lineage.md) for the typed SDK, mapping revisions, refusals,
+example](https://github.com/unbraind/pm-csv/blob/main/docs/row-lineage.md) for the typed SDK, mapping revisions, refusals,
 privacy policy and recovery behavior.
 
 ## Cross-table reference joins
@@ -612,13 +571,15 @@ privacy policy and recovery behavior.
 Resolve explicit external-key parent and dependency columns across selected tables
 in one preview, then apply the reviewed source digests through SDK transactions.
 
-```sh
+Use your own join input JSON and review the saved plan before applying it.
+
+```text
 pm csv join preview joins.json --output reviewed.json --json
 pm csv join apply reviewed.json --json
 ```
 
 Duplicate or unresolved keys include cell coordinates and block import. See the
-[three-table example, typed SDK API, bounds and recovery contract](docs/join-plans.md).
+[three-table example, typed SDK API, bounds and recovery contract](https://github.com/unbraind/pm-csv/blob/main/docs/join-plans.md).
 These create-only plans work without git. Retain the reviewed artifact for crash
 recovery. Ordinary failures compensate unchanged owned creates and retain native
 delete history; interrupted cleanup revalidates every target before continuing.
@@ -652,4 +613,4 @@ are unset through the SDK, so session focus cannot add links. Empty supported
 scope cells preserve legacy keyed-import state; spreadsheet patches preserve
 unselected fields. Join replay refuses unreviewed stored scope. Public join
 failures consistently use `JoinRefusal`, with lower-level `sourceCode` and remedy
-retained. See [scope and refusal contracts](docs/join-plans.md#explicit-scope-and-refusal-boundaries).
+retained. See [scope and refusal contracts](https://github.com/unbraind/pm-csv/blob/main/docs/join-plans.md#explicit-scope-and-refusal-boundaries).
