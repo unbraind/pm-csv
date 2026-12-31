@@ -1,6 +1,7 @@
 /** A CSV in another encoding is refused before anything is written, and every supported encoding keeps each letter. */
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -33,7 +34,7 @@ test("every way to import refuses a Windows file, also when the letter is far do
   const rows = Array.from({ length: 3_000 }, (_, row) => `Row ${row},${"x".repeat(40)}\n`).join("");
   for (const text of ["title\nGröße\n", `title,description\n${rows}Größe,last\n`]) {
     writeFileSync(file, windows(text));
-    for (const options of [{}, { stream: true }, { "dry-run": true }, { atomic: true }]) {
+    for (const options of [{}, { encoding: "utf8" }, { stream: true }, { "dry-run": true }, { atomic: true }]) {
       await assert.rejects(run("csv import", file, options), hint, JSON.stringify(options));
     }
     await assert.rejects(run("csv validate", file), hint);
@@ -56,6 +57,24 @@ test("the named encoding keeps every letter, with and without streaming", async 
   assert.deepEqual(await titles(), expected.sort());
   writeFileSync(file, Buffer.from("title\nx\n!", "latin1"));
   await assert.rejects(run("csv import", file, { encoding: "utf16le" }), /The file is not utf16le text\. Name its real encoding/);
+});
+
+test("a streamed pipe is read once, so the rows before a wrong letter stay", { skip: process.platform === "win32" }, async (t) => {
+  const { root, run, titles } = await fixture(t);
+  const pipe = join(root, "pipe"), source = join(root, "source.csv");
+  execFileSync("mkfifo", [pipe]);
+  /** Send bytes through the pipe while the import reads it. */
+  const send = async (bytes: Buffer) => {
+    writeFileSync(source, bytes);
+    const writer = spawn("sh", ["-c", 'cat "$1" > "$2"', "sh", source, pipe]);
+    try { await run("csv import", pipe, { stream: true }); }
+    finally { writer.kill(); }
+  };
+  await send(Buffer.from("title\nGröße\n"));
+  assert.deepEqual(await titles(), ["Größe"]);
+  const rows = `Before\n${"\n".repeat(200_000)}`;
+  await assert.rejects(send(windows(`title\n${rows}Maß\n`)), hint);
+  assert.deepEqual(await titles(), ["Before", "Größe"]);
 });
 
 test("an edited checkout and the input of a bundle in another encoding are refused", async (t) => {
