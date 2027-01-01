@@ -6,13 +6,13 @@ status: closed
 priority: 1
 tags: []
 created_at: "2027-01-01T21:37:33.794Z"
-updated_at: "2027-01-01T21:37:39.976Z"
+updated_at: "2027-01-01T21:48:50.381Z"
 closed_at: "2027-01-01T21:37:39.948Z"
 completed_at: "2027-01-01T21:37:39.948Z"
 author: claude-orchestrator
 acceptance_criteria: "An export of a tracker with 3,700 items works without a setting. PM_LIST_MAX_BUFFER still sets another limit, and the message names only what helps."
 repro_steps: Create two items with a body of 9 MiB each and run pm csv export --columns title.
-resolution: The limit is 256 MiB. It is a cap and reserves no memory. The message advises the setting only.
+resolution: The limit is 256 MiB. It is a cap and reserves no memory. Both messages about a read that is too large advise the setting only.
 expected_result: "All rows, without a setting."
 actual_result: "3,688 rows."
 files[2]{path,scope}:

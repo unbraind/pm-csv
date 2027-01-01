@@ -133,7 +133,11 @@ test("itemStatus returns the real status for an item whose `pm get` output excee
   }
 });
 
-test("an export and the key index read a list of more than 16 MiB", () => {
+test("an export and the key index read a list of more than 16 MiB", (t) => {
+  // The default is what counts here, not a limit from the shell.
+  const configured = process.env.PM_LIST_MAX_BUFFER;
+  delete process.env.PM_LIST_MAX_BUFFER;
+  t.after(() => { if (configured !== undefined) process.env.PM_LIST_MAX_BUFFER = configured; });
   const root = freshTracker();
   try {
     const bodyFile = join(root, "long-body.md");
@@ -165,7 +169,7 @@ test("itemStatus surfaces a buffer overrun as a named error, never a silent 'ite
         itemStatus(root, id),
         // Worded for the REAL cause: a stdout overrun is reported by Node as
         // error code ENOBUFS, and the message must name the buffer and the fix
-        // (narrow / raise PM_LIST_MAX_BUFFER) — never read as a silent 'item
+        // (raise PM_LIST_MAX_BUFFER) — never read as a silent 'item
         // missing'.
         /overran its 128-byte stdout buffer.*ENOBUFS.*PM_LIST_MAX_BUFFER/is,
         "a stdout overrun must surface as a named error naming ENOBUFS, not as undefined (silent 'item missing')",

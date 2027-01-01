@@ -579,8 +579,8 @@ function pmListMaxBuffer(): number {
  *
  *  - A captured-output overrun. Node sets `result.error` with `code ===
  *    "ENOBUFS"` and terminates the child with the kill signal. The captured
- *    output is truncated and unusable, and the fix IS to narrow the query or
- *    raise `PM_LIST_MAX_BUFFER`.
+ *    output is truncated and unusable, and the fix IS to
+ *    raise `PM_LIST_MAX_BUFFER`. Filters apply after the read and do not help.
  *  - A spawn or system error (the binary could not be launched, a timeout,
  *    …). `result.error` is set with a code OTHER than `ENOBUFS`. This is NOT a
  *    buffer problem, and telling the operator to raise `PM_LIST_MAX_BUFFER`
@@ -599,7 +599,7 @@ export function describePmNullStatus(result: SpawnSyncReturns<string>, label: st
   const err = result.error as NodeJS.ErrnoException | undefined;
   const code = err?.code;
   if (err !== undefined && code === "ENOBUFS") {
-    return `pm ${label} overran its ${pmListMaxBuffer()}-byte stdout buffer (Node reported error code ENOBUFS${result.signal ? ` and terminated the child with ${result.signal}` : ""}); the captured output is truncated and unusable — narrow the query (--status/--type) or raise the PM_LIST_MAX_BUFFER env var`;
+    return `pm ${label} overran its ${pmListMaxBuffer()}-byte stdout buffer (Node reported error code ENOBUFS${result.signal ? ` and terminated the child with ${result.signal}` : ""}); the captured output is truncated and unusable — raise the PM_LIST_MAX_BUFFER env var. --status and --type do not help: they filter after the read`;
   }
   if (err !== undefined) {
     return `pm ${label} could not run to completion: ${err.message}${code !== undefined ? ` (code ${code})` : ""}; this is a spawn or system error, NOT a stdout buffer overrun, so raising the PM_LIST_MAX_BUFFER env var will not help`;
