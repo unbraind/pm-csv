@@ -556,8 +556,9 @@ const SOURCE_TAG_PREFIX = "csv-source:";
 const TX_TAG_PREFIX = "csv-tx:";
 const TX_ROW_TAG_PREFIX = "csv-txrow:";
 const TX_ROW_TAG_SEPARATOR = "#";
-/** Read-buffer cap for `pm` output, in bytes. 16 MiB by default; override with the
- * `PM_LIST_MAX_BUFFER` env var. Resolved per call so the override takes effect
+/** Read-buffer cap for `pm` output, in bytes. 256 MiB by default, because the complete
+ * list of a tracker with 3,700 items has 39 MiB; override with the
+ * `PM_LIST_MAX_BUFFER` env var. The cap reserves no memory. Resolved per call so the override takes effect
  * without an import-order dependency. Invalid or non-positive values fall back to
  * the default rather than silently disabling the guard. */
 function pmListMaxBuffer(): number {
@@ -565,7 +566,7 @@ function pmListMaxBuffer(): number {
   // impose a 16-BYTE cap and break every ordinary read while appearing to honor
   // the documented invalid-value fallback. Number() rejects the whole string.
   const raw = Number(process.env.PM_LIST_MAX_BUFFER);
-  return Number.isSafeInteger(raw) && raw > 0 ? raw : 16 * 1024 * 1024;
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : 256 * 1024 * 1024;
 }
 
 /**
@@ -578,8 +579,8 @@ function pmListMaxBuffer(): number {
  *
  *  - A captured-output overrun. Node sets `result.error` with `code ===
  *    "ENOBUFS"` and terminates the child with the kill signal. The captured
- *    output is truncated and unusable, and the fix IS to narrow the query or
- *    raise `PM_LIST_MAX_BUFFER`.
+ *    output is truncated and unusable, and the fix IS to
+ *    raise `PM_LIST_MAX_BUFFER`. Filters apply after the read and do not help.
  *  - A spawn or system error (the binary could not be launched, a timeout,
  *    …). `result.error` is set with a code OTHER than `ENOBUFS`. This is NOT a
  *    buffer problem, and telling the operator to raise `PM_LIST_MAX_BUFFER`
@@ -598,7 +599,7 @@ export function describePmNullStatus(result: SpawnSyncReturns<string>, label: st
   const err = result.error as NodeJS.ErrnoException | undefined;
   const code = err?.code;
   if (err !== undefined && code === "ENOBUFS") {
-    return `pm ${label} overran its ${pmListMaxBuffer()}-byte stdout buffer (Node reported error code ENOBUFS${result.signal ? ` and terminated the child with ${result.signal}` : ""}); the captured output is truncated and unusable — narrow the query (--status/--type) or raise the PM_LIST_MAX_BUFFER env var`;
+    return `pm ${label} overran its ${pmListMaxBuffer()}-byte stdout buffer (Node reported error code ENOBUFS${result.signal ? ` and terminated the child with ${result.signal}` : ""}); the captured output is truncated and unusable — raise the PM_LIST_MAX_BUFFER env var. --status and --type do not help: they filter after the read`;
   }
   if (err !== undefined) {
     return `pm ${label} could not run to completion: ${err.message}${code !== undefined ? ` (code ${code})` : ""}; this is a spawn or system error, NOT a stdout buffer overrun, so raising the PM_LIST_MAX_BUFFER env var will not help`;
@@ -3213,7 +3214,7 @@ function buildCsvExport(
     const code = (result.error as NodeJS.ErrnoException).code;
     throw new CommandError(
       code === "ENOBUFS"
-        ? `pm list --all output exceeded the ${pmListMaxBuffer()} byte read buffer; narrow the export (--status/--type) or raise the PM_LIST_MAX_BUFFER env var.`
+        ? `pm list --all output exceeded the ${pmListMaxBuffer()} byte read buffer; raise the PM_LIST_MAX_BUFFER env var. --status and --type do not help: they filter the list after it is read.`
         : `pm list --all failed: ${result.error.message}`,
     );
   }

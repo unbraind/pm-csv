@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An export of a large tracker fails at a read limit of 16 MiB ([pm-csv-large-export](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-large-export.toon))
+
+### Dependencies
+
+- Bump minimatch from 11.0.10 to 11.0.33 ([#403](https://github.com/unbraind/pm-csv/pull/403))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed
