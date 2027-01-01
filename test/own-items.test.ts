@@ -41,18 +41,19 @@ for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }]
     const after = await items();
     assert.deepEqual(after.map(({ id, title, parent, status, deadline }) => [id, title, parent, status, deadline]),
       before.map(({ id, title, parent, status, deadline }) => [id, id === roof ? "Cover the new roof" : title, parent, status, deadline]));
-    assert.ok(!said.some((line) => line.includes("became new items")), said.join("\n"));
+    assert.ok(!said.some((line) => line.includes("mean a new item")), said.join("\n"));
   });
 
   test(`${mode} import makes a new item for an own id with another time of creation, and says so`, async (t) => {
     const { file, said, run, wall, items } = await tracker(t);
     const before = await items();
-    writeFileSync(file, `id,title,created_at\n${wall},Another wall,2020-01-01T00:00:00.000Z\n${wall.toUpperCase()}-x,Third wall,\n`);
+    writeFileSync(file, `id,title,created_at\n${wall},Another wall,2020-02-31T00:00:00.000Z\n${wall.toUpperCase()}-x,Third wall,\n`);
     await run("csv import", { key: "id", ...options, "dry-run": true }, file);
-    assert.ok(said.some((line) => line.startsWith(`1 row(s) have the id of an item of this tracker without its created_at, such as ${wall}, and would become new items.`)), said.join("\n"));
+    assert.ok(said.some((line) => line.startsWith(`1 row(s) have the id of an item of this tracker without its created_at, such as ${wall}, so they mean a new item and not that one.`)), said.join("\n"));
     const { imported, updated } = await run("csv import", { key: "id", ...options }, file);
     assert.deepEqual([imported, updated], [2, 0]);
-    assert.ok(said.some((line) => line.includes("and became new items.") && line.includes("pm csv checkout")), said.join("\n"));
+    // Once for the preview and once for the import.
+    assert.equal(said.filter((line) => line.includes("mean a new item") && line.includes("pm csv checkout")).length, 2, said.join("\n"));
     const after = await items();
     assert.deepEqual(after.filter(({ id }) => before.some((item) => item.id === id)), before);
     assert.equal(after.length, before.length + 2);
@@ -61,14 +62,23 @@ for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }]
     const again = await run("csv import", { key: "id", ...options }, file);
     // For an atomic import the same file is the same transaction, which is applied already.
     assert.deepEqual([again.imported, again.updated], [0, mode === "an atomic" ? 0 : 2]);
-    assert.ok(!said.slice(lines).some((line) => line.includes("new items")), said.slice(lines).join("\n"));
+    assert.ok(!said.slice(lines).some((line) => line.includes("mean a new item")), said.slice(lines).join("\n"));
   });
 }
 
 test("another key does not look at the ids of the tracker", async (t) => {
-  const { file, said, run, table } = await tracker(t);
-  writeFileSync(file, table);
-  const { imported } = await run("csv import", { key: "title" }, file);
-  assert.equal(imported, 3);
-  assert.ok(!said.some((line) => line.includes("became new items")), said.join("\n"));
+  const { file, said, run, shed, table, items } = await tracker(t);
+  // A title that is the id of an item, with the time of creation of that item.
+  writeFileSync(file, table.replace("Build a shed", shed));
+  assert.equal((await run("csv import", { key: "title" }, file)).imported, 3);
+  assert.equal((await items()).find(({ id }) => id === shed)?.title, "Build a shed");
+  assert.ok(!said.some((line) => line.includes("mean a new item")), said.join("\n"));
+});
+
+test("a renamed time of creation still finds the item", async (t) => {
+  const { file, run, table, roof, items } = await tracker(t);
+  writeFileSync(file, table.replace("created_at", "Created").replace("Cover the roof", "Cover the new roof"));
+  const { imported, updated } = await run("csv import", { key: "id", map: "Created=created_at" }, file);
+  assert.deepEqual([imported, updated], [0, 3]);
+  assert.equal((await items()).find(({ id }) => id === roof)?.title, "Cover the new roof");
 });

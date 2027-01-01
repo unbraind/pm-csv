@@ -129,8 +129,8 @@ const IMPORT_COLUMNS = [
   "completed_at",
 ] as const;
 
-/** What `--map` can point to. `id` names a row for the relations of other rows, and `blockers` holds any number of names. */
-const MAP_TARGETS = [...IMPORT_COLUMNS, "id", "blockers"] as const;
+/** What `--map` can point to. `id` names a row for the relations of other rows, `blockers` holds any number of names, and with `id` the time in `created_at` says which item a row is. */
+const MAP_TARGETS = [...IMPORT_COLUMNS, "id", "blockers", "created_at"] as const;
 
 /** The order of columns in a file without a header row. It is fixed, because such files have nothing else to go by. */
 const POSITIONAL_COLUMNS = IMPORT_COLUMNS.filter((column) => !["description", "close_reason", "completed_at"].includes(column));
@@ -1398,8 +1398,8 @@ function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): KeyIndex {
 /** What a keyed import knows about the tracker: the item of each key, and the items that an export names by their id. */
 class KeyIndex extends Map<string, string> {
   private readonly own = new Map<string, { id: string; createdAt: string }>();
-  /** Own items whose id a row has without their time of creation, so the row got an item of its own. */
-  private readonly copied: string[] = [];
+  /** Own items whose id a row has without their time of creation, so the row means another item. */
+  private readonly others: string[] = [];
 
   /** Remember an item of the tracker under its id. */
   addOwn({ id, created_at }: Pick<PmItem, "id" | "created_at">): void {
@@ -1412,17 +1412,19 @@ class KeyIndex extends Map<string, string> {
    */
   find(field: string, value: string, createdAt: string): string | undefined {
     const key = normalizeKeyValue(value), own = field === "id" ? this.own.get(key) : undefined;
-    if (own && Date.parse(createdAt) === Date.parse(own.createdAt)) return own.id;
+    // The text has to be the same: a parsed time would accept a day that does not exist as the day after.
+    if (own && own.createdAt !== "" && createdAt.trim() === own.createdAt) return own.id;
+    // An earlier import of the same rows made items with this key. Those are the ones that the file means.
     const known = this.get(key);
-    if (own && known === undefined) this.copied.push(own.id);
+    if (own && known === undefined) this.others.push(own.id);
     return known;
   }
 
-  /** Say that rows with the id of an own item became new items, and how to change the items themselves. */
-  reportCopies(dryRun: boolean | undefined): void {
-    if (this.copied.length === 0) return;
+  /** Say that rows with the id of an own item do not mean that item, and how to change it. */
+  reportOthers(): void {
+    if (this.others.length === 0) return;
     console.error(
-      `${this.copied.length} row(s) have the id of an item of this tracker without its created_at, such as ${this.copied[0]}, and ${dryRun ? "would become" : "became"} new items. ` +
+      `${this.others.length} row(s) have the id of an item of this tracker without its created_at, such as ${this.others[0]}, so they mean a new item and not that one. ` +
         "To change the items themselves, keep the created_at column of the export, or use pm csv checkout and pm csv apply.",
     );
   }
@@ -1660,7 +1662,7 @@ async function processImportRows(
     const lineNo = opts.skipHeaders ? rowIndex + 1 : rowIndex + 2;
     await processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result, links);
   }
-  keyIndex.reportCopies(opts.dryRun);
+  keyIndex.reportOthers();
   await writeOpenLinks(pmRoot, links, result);
 }
 
@@ -2092,6 +2094,7 @@ async function importCSVAtomicInternal(
     lineNo: number;
     parsed: ParsedRow;
     keyValue: string;
+    createdAt: string;
     existingId: string | undefined;
     isUpdate: boolean;
     revision?: string;
@@ -2145,10 +2148,9 @@ async function importCSVAtomicInternal(
     const creation = revision === undefined || existingId ? undefined : nativeSdk.normalizeItemId(
       requireAdmissionCapability(nativeSdk.deriveMutationTransactionId)(`${transactionId}:${rowIndex}`), (await readSettings(pmRoot)).id_prefix);
     if (creations?.has(rowIndex) && creations.get(rowIndex) !== creation) throw new AdmissionRefusal("csv_admission_target_changed", "A recorded creation identity differs from this admitted source domain. Reconcile the retained journal before applying.");
-    planned.push({ rowIndex, lineNo, parsed, keyValue, existingId, isUpdate: Boolean(existingId), revision, creation, before: existingId && statuses.get(existingId) });
+    planned.push({ rowIndex, lineNo, parsed, keyValue, createdAt: get("created_at"), existingId, isUpdate: Boolean(existingId), revision, creation, before: existingId && statuses.get(existingId) });
     if (existingId && parsed.status) statuses.set(existingId, parsed.status);
   }
-  keyIndex.reportCopies(opts.dryRun);
 
   if (opts.admission !== undefined) {
     await opts.onAdmissionBoundary?.("targets_read");
@@ -2157,6 +2159,7 @@ async function importCSVAtomicInternal(
       if (latest.bindings.size > 0) return importCSVAtomicInternal(pmRoot, filePath, opts, { ...prepared, result: createImportResult() }, targets, latest);
     }
   }
+  keyIndex.reportOthers();
 
   // Recheck current scope before the SDK can reuse a committed journal receipt.
   if (bindings.size && (planned.length !== bindings.size || planned.some(row => !bindings.has(row.rowIndex)))) {
@@ -2268,7 +2271,7 @@ async function importCSVAtomicInternal(
         await opts.onAdmissionBoundary?.("before_write", row.existingId ?? row.creation!);
         await verifySettings(pmRoot);
         await targets.revision(row.existingId ?? row.creation!, sequenceHeads.get(row.existingId!) ?? row.revision);
-        if (!row.isUpdate && opts.keyField && row.keyValue && csvKeyIndex(certifyCompleteListResult(await listAllComplete({}, { pmRoot })).items).has(normalizeKeyValue(row.keyValue))) {
+        if (!row.isUpdate && opts.keyField && row.keyValue && csvKeyIndex(certifyCompleteListResult(await listAllComplete({}, { pmRoot })).items).find(opts.keyField, row.keyValue, row.createdAt) !== undefined) {
           throw new AdmissionRefusal("csv_admission_target_changed", "A key appeared after admission planning. Re-read current SDK state and preview a fresh import before writing.");
         }
         const options = nativeCsvOptions(row.parsed, comparisonSettings, row.isUpdate, row.isUpdate ? undefined : row.keyValue, opts.source, ownershipTags, row.before);
@@ -2433,7 +2436,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
     const lineNo = logicalRowIndex;
     await processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result, links);
   });
-  keyIndex.reportCopies(opts.dryRun);
+  keyIndex.reportOthers();
   await writeOpenLinks(pmRoot, links, result);
 
   return result;
