@@ -16,6 +16,8 @@ import {
   itemStatus,
   compensateCreate,
   describePmNullStatus,
+  buildCsvExport,
+  loadKeyIndex,
 } from "../index.ts";
 import type { SpawnSyncReturns } from "node:child_process";
 
@@ -30,7 +32,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 // ANSWER ("item does not exist", "nothing applied yet") instead of an error.
 //
 // The fix is tier-2 at every pm subprocess site: cap stdout at
-// `pmListMaxBuffer()` (16 MiB by default) and route a `status: null` overrun
+// `pmListMaxBuffer()` (256 MiB by default) and route a `status: null` overrun
 // through `assertPmOutputFit` as a hard, named error, never as an empty or
 // absent result. (A truly ceiling-free in-process SDK read is not used here: a
 // static `@unbrained/pm-cli` value import regresses this package's documented
@@ -111,7 +113,7 @@ test("itemStatus returns the real status for an item whose `pm get` output excee
   // loaded from a file (--body-file) so it is never constrained by ARG_MAX.
   const root = freshTracker();
   const bodyFile = join(root, "big-body.md");
-  // ~2 MiB: comfortably past the old 1 MiB ceiling, well under the 16 MiB cap.
+  // ~2 MiB: comfortably past the old 1 MiB ceiling, well under the cap.
   writeFileSync(bodyFile, "x".repeat(2 * 1024 * 1024));
   try {
     const r = spawnSync(
@@ -122,10 +124,28 @@ test("itemStatus returns the real status for an item whose `pm get` output excee
     assert.equal(r.status, 0, `setup create failed: ${r.stderr}`);
     const id = JSON.parse(r.stdout).id;
 
-    // Default (uncapped) buffer: the raised 16 MiB cap accommodates the 2 MiB
+    // Default (uncapped) buffer: the raised cap accommodates the 2 MiB
     // body, so the real status comes back instead of a silent `undefined`.
     const status = await itemStatus(root, id);
     assert.equal(status, "open", "the real status comes back past the old 1 MiB ceiling, not undefined");
+  } finally {
+    removeTreeResiliently(root);
+  }
+});
+
+test("an export and the key index read a list of more than 16 MiB", () => {
+  const root = freshTracker();
+  try {
+    const bodyFile = join(root, "long-body.md");
+    writeFileSync(bodyFile, "A long report. ".repeat(600 * 1024));
+    for (const title of ["First report", "Second report"]) {
+      const r = spawnSync("pm", ["--path", root, "create", "--title", title, "--body-file", bodyFile, "--json"], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024 });
+      assert.equal(r.status, 0, r.stderr);
+    }
+    const { csvText, count } = buildCsvExport(root, { columns: ["title"], delimiter: "," });
+    assert.equal(count, 2);
+    assert.deepEqual(csvText.trim().split(/\r?\n/).sort(), ["First report", "Second report", "title"]);
+    assert.equal(loadKeyIndex(root).size, 0);
   } finally {
     removeTreeResiliently(root);
   }
