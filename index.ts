@@ -1360,7 +1360,7 @@ function rowMatchesFilter(row: ParsedRow, filter: ImportRowFilter | undefined, d
  * truncated answer silently missing keys would turn upserts into duplicate
  * creates — so the envelope's receipt is checked before any key is read.
  */
-function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): Map<string, string> {
+function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): KeyIndex {
   const result = spawn(
     completeListArgs(pmRoot),
     { encoding: "utf-8", maxBuffer: pmListMaxBuffer() },
@@ -1395,10 +1395,44 @@ function loadKeyIndex(pmRoot: string, spawn: PmSpawn = spawnPm): Map<string, str
   return csvKeyIndex(assertListAllComplete(parsed));
 }
 
+/** What a keyed import knows about the tracker: the item of each key, and the items that an export names by their id. */
+class KeyIndex extends Map<string, string> {
+  private readonly own = new Map<string, { id: string; createdAt: string }>();
+  /** Own items whose id a row has without their time of creation, so the row got an item of its own. */
+  private readonly copied: string[] = [];
+
+  /** Remember an item of the tracker under its id. */
+  addOwn({ id, created_at }: Pick<PmItem, "id" | "created_at">): void {
+    this.own.set(normalizeKeyValue(id), { id, createdAt: created_at ?? "" });
+  }
+
+  /**
+   * Find the item that a row means. With the key `id`, a row of an export of this tracker means the item itself. Another
+   * tracker can have the same id by chance, so the time of creation has to be the same too.
+   */
+  find(field: string, value: string, createdAt: string): string | undefined {
+    const key = normalizeKeyValue(value), own = field === "id" ? this.own.get(key) : undefined;
+    if (own && Date.parse(createdAt) === Date.parse(own.createdAt)) return own.id;
+    const known = this.get(key);
+    if (own && known === undefined) this.copied.push(own.id);
+    return known;
+  }
+
+  /** Say that rows with the id of an own item became new items, and how to change the items themselves. */
+  reportCopies(dryRun: boolean | undefined): void {
+    if (this.copied.length === 0) return;
+    console.error(
+      `${this.copied.length} row(s) have the id of an item of this tracker without its created_at, such as ${this.copied[0]}, and ${dryRun ? "would become" : "became"} new items. ` +
+        "To change the items themselves, keep the created_at column of the export, or use pm csv checkout and pm csv apply.",
+    );
+  }
+}
+
 /** Build only the package-owned provenance-key index from a certified native read. */
-function csvKeyIndex(items: readonly Pick<PmItem, "id" | "tags">[]): Map<string, string> {
-  const index = new Map<string, string>();
+function csvKeyIndex(items: readonly Pick<PmItem, "id" | "tags" | "created_at">[]): KeyIndex {
+  const index = new KeyIndex();
   for (const item of items) {
+    index.addOwn(item);
     for (const tag of item.tags ?? []) {
       if (tag.startsWith(KEY_TAG_PREFIX)) {
         index.set(
@@ -1422,7 +1456,7 @@ async function processImportRow(
   row: string[],
   lineNo: number,
   opts: CsvImportOptions,
-  keyIndex: Map<string, string>,
+  keyIndex: KeyIndex,
   result: ImportResult,
   links: FileLinks,
 ): Promise<void> {
@@ -1445,7 +1479,7 @@ async function processImportRow(
   }
 
   const keyValue = opts.keyField ? get(opts.keyField) : "";
-  const existingId = keyValue ? keyIndex.get(normalizeKeyValue(keyValue)) : undefined;
+  const existingId = keyValue ? keyIndex.find(opts.keyField!, keyValue, get("created_at")) : undefined;
 
   if (opts.dryRun) {
     result.previews.push({
@@ -1620,12 +1654,13 @@ async function processImportRows(
   opts: CsvImportOptions,
   result: ImportResult,
 ): Promise<void> {
-  const keyIndex = opts.keyField ? loadKeyIndex(pmRoot) : new Map<string, string>();
+  const keyIndex = opts.keyField ? loadKeyIndex(pmRoot) : new KeyIndex();
   const links = new FileLinks(dataRows.map((row) => row[headers.indexOf("id")]?.trim() ?? ""));
   for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex++) {
     const lineNo = opts.skipHeaders ? rowIndex + 1 : rowIndex + 2;
     await processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result, links);
   }
+  keyIndex.reportCopies(opts.dryRun);
   await writeOpenLinks(pmRoot, links, result);
 }
 
@@ -2044,7 +2079,7 @@ async function importCSVAtomicInternal(
   const admittedItems = opts.admission === undefined ? undefined : certifyCompleteListResult(await listAllComplete({}, { pmRoot })).items;
   const applied = admittedItems === undefined ? loadAppliedByTransaction(pmRoot, transactionId)
     : csvAppliedIndex(admittedItems, `${TX_ROW_TAG_PREFIX}${transactionId}${TX_ROW_TAG_SEPARATOR}`);
-  const keyIndex = admittedItems === undefined ? (opts.keyField ? loadKeyIndex(pmRoot) : new Map<string, string>()) : csvKeyIndex(admittedItems);
+  const keyIndex = admittedItems === undefined ? (opts.keyField ? loadKeyIndex(pmRoot) : new KeyIndex()) : csvKeyIndex(admittedItems);
   // In-batch duplicate-KEY guard: keys already claimed by an earlier planned
   // CREATE in THIS run (the keyIndex is not updated during planning, so
   // without this guard two rows sharing a not-yet-existing key would both
@@ -2103,7 +2138,7 @@ async function importCSVAtomicInternal(
       continue;
     }
     const existingId = bindings.has(rowIndex) ? bindings.get(rowIndex)
-      : normalizedKey ? keyIndex.get(normalizedKey) : undefined;
+      : normalizedKey ? keyIndex.find(opts.keyField!, keyValue, get("created_at")) : undefined;
     if (normalizedKey && !existingId) claimedKeys.set(normalizedKey, rowIndex);
     const revision = opts.admission === undefined ? undefined : revisions?.get(rowIndex) ??
       (existingId ? await targets.revision(existingId) : "absent");
@@ -2113,6 +2148,7 @@ async function importCSVAtomicInternal(
     planned.push({ rowIndex, lineNo, parsed, keyValue, existingId, isUpdate: Boolean(existingId), revision, creation, before: existingId && statuses.get(existingId) });
     if (existingId && parsed.status) statuses.set(existingId, parsed.status);
   }
+  keyIndex.reportCopies(opts.dryRun);
 
   if (opts.admission !== undefined) {
     await opts.onAdmissionBoundary?.("targets_read");
@@ -2372,7 +2408,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
 
   // Load only after the input header has been validated so malformed input
   // reports its CSV error before any workspace lookup is attempted.
-  let keyIndex = new Map<string, string>();
+  let keyIndex = new KeyIndex();
   if (headerResolved && opts.keyField) keyIndex = loadKeyIndex(pmRoot);
   /** Without an `id` column no row can be named, so every value is written with its row. */
   const linksFor = (): FileLinks => new FileLinks(headers.includes("id") ? undefined : []);
@@ -2397,6 +2433,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
     const lineNo = logicalRowIndex;
     await processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result, links);
   });
+  keyIndex.reportCopies(opts.dryRun);
   await writeOpenLinks(pmRoot, links, result);
 
   return result;

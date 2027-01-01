@@ -1,0 +1,25 @@
+id: pm-csv-own-items-by-id
+title: An edited export comes back with --key id as copies of all items
+description: "pm csv export, an edit in a spreadsheet and pm csv import --key id in the same tracker create a new item for every row, without a word: three items become six. Only pm csv checkout and apply change the items themselves, and nothing at the import says so."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2027-01-01T22:28:53.085Z"
+updated_at: "2027-01-01T22:28:59.187Z"
+closed_at: "2027-01-01T22:28:59.164Z"
+completed_at: "2027-01-01T22:28:59.164Z"
+author: claude-orchestrator
+acceptance_criteria: "With --key id a row of an export changes the item that it came from, in plain, streamed and atomic imports. A row that has the id of an item by chance, without its time of creation, becomes a new item as before, and the import says so and names checkout and apply."
+repro_steps: "Create three tasks, run pm csv export --output a.csv and pm csv import a.csv --key id, and count the items."
+resolution: "The key id finds an own item when the row has its time of creation too. Another tracker can have the same id by chance, so the id alone is not enough."
+expected_result: "Three items, one of them changed."
+actual_result: "Three items, and one history record for the edited cell."
+files[3]{path,scope}:
+  index.ts,project
+  README.md,project
+  test/own-items.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/own-items.test.ts,project,claude-orchestrator,"2027-01-01T22:28:58.151Z",local_mutation,feat/own-items-by-id
+close_reason: "Seven new tests: an edited export changes its items and copies none, and a row with an own id and another time becomes a new item with a message, for plain, streamed and atomic imports. With the real pm three items stay three, and repeated imports add no history."
+body: ""

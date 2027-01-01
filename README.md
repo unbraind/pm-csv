@@ -456,6 +456,14 @@ and updates the matching item. Key matching is case-insensitive (pm folds tag
 case on storage). The internal `csv-key:` and `csv-source:` tags are stripped
 from exports so round-trips stay clean.
 
+**Items of your own tracker** are found by the id that an export gives them. You can
+run `pm csv export`, edit the table and bring it back with `pm csv import --key id`.
+The `created_at` of the row has to be the one of the item, because a table of another
+tracker can have the same id by chance; such a row becomes a new item, and the import
+says so. Empty cells leave a value alone, and edits made in the tracker since the export
+are overwritten where a cell has a value. To be told about such conflicts instead, use
+[`pm csv checkout` and `pm csv apply`](#conflict-aware-spreadsheet-round-trips).
+
 ## Provenance & the `csv_source` schema field (`--source`)
 
 The extension registers an optional `csv_source` schema item field (via the
