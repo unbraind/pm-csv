@@ -1424,7 +1424,7 @@ class KeyIndex extends Map<string, string> {
   reportOthers(): void {
     if (this.others.length === 0) return;
     console.error(
-      `${this.others.length} row(s) have the id of an item of this tracker without its created_at, such as ${this.others[0]}, so they mean a new item and not that one. ` +
+      `${this.others.length} row(s) have the id of an item of this tracker and no or another created_at, such as ${this.others[0]}, so they mean a new item and not that one. ` +
         "To change the items themselves, keep the created_at column of the export, or use pm csv checkout and pm csv apply.",
     );
   }

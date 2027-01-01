@@ -466,7 +466,7 @@ pm csv import items.csv --key id
 
 The `created_at` of a row has to be exactly the one of the item, because a table of
 another tracker can have the same id by chance. Such a row becomes a new item, and the
-import says so. The rules of keyed updates hold here too: an empty cell leaves a value
+import says so. If the spreadsheet renamed the column, add `--map 'Created=created_at'`. The rules of keyed updates hold here too: an empty cell leaves a value
 alone, a value in a cell replaces the one in the tracker, also if that was changed since
 the export, and `tags` and `blocked_by` only add. To be told about conflicting changes
 instead, use [`pm csv checkout` and `pm csv apply`](#conflict-aware-spreadsheet-round-trips).

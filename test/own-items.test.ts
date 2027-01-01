@@ -49,7 +49,7 @@ for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }]
     const before = await items();
     writeFileSync(file, `id,title,created_at\n${wall},Another wall,2020-02-31T00:00:00.000Z\n${wall.toUpperCase()}-x,Third wall,\n`);
     await run("csv import", { key: "id", ...options, "dry-run": true }, file);
-    assert.ok(said.some((line) => line.startsWith(`1 row(s) have the id of an item of this tracker without its created_at, such as ${wall}, so they mean a new item and not that one.`)), said.join("\n"));
+    assert.ok(said.some((line) => line.startsWith(`1 row(s) have the id of an item of this tracker and no or another created_at, such as ${wall}, so they mean a new item and not that one.`)), said.join("\n"));
     const { imported, updated } = await run("csv import", { key: "id", ...options }, file);
     assert.deepEqual([imported, updated], [2, 0]);
     // Once for the preview and once for the import.
