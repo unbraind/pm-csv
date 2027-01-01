@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "repository": "unbraind/pm-csv",
-  "baseSha": "2b251108fe6dff11bb42a17b531091667acad03f",
-  "version": "2026.12.31",
-  "runId": 52913403195,
+  "baseSha": "4c42547554203f87ec61cddc10c3d841089fc952",
+  "version": "2027.1.1",
+  "runId": 53098505032,
   "runAttempt": 1,
   "configDigest": "a28b9c9d47b72c560ccdc63147b4b8fbcc1462c22ce2a88bba34257e3d3aba02"
 }
