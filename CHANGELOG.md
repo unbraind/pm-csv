@@ -1,11 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Other
-
-- Run a test file on each core of a GitHub runner, so the full suite takes less time ([pm-csv-parallel-tests](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/chores/pm-csv-parallel-tests.toon))
-
 ## 2027.1.2 - 2027-01-02
 
 ### Added

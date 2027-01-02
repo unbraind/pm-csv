@@ -2,19 +2,14 @@ id: pm-csv-parallel-tests
 title: "Run a test file on each core of a GitHub runner, so the full suite takes less time"
 description: "The coverage gate ran 2 test file(s) at a time, to spare the small host where agents work. A runner of GitHub has four cores for this job alone. The release check runs the whole suite with npm and with Bun, and nothing can be merged in that time. In pm-ts-starter the same change halved the time."
 type: Chore
-status: closed
+status: canceled
 priority: 3
 tags[2]: ci,performance
 created_at: "2027-01-02T10:05:41.152Z"
-updated_at: "2027-01-02T10:05:48.684Z"
-closed_at: "2027-01-02T10:05:48.657Z"
-completed_at: "2027-01-02T10:05:48.657Z"
+updated_at: "2027-01-02T12:56:15.350Z"
 author: claude-orchestrator
 acceptance_criteria: On a runner of GitHub as many test files run as there are cores. Anywhere else it stays 2. All tests and the coverage stay.
-resolution: The coverage gate asks for the number of cores on a runner of GitHub.
-expected_result: The same tests in less time.
-actual_result: Four files at a time on a runner of GitHub.
 files[1]{path,scope}:
   scripts/coverage-gate.ts,project
-close_reason: "The coverage gate passes in the CI of the pull request with four files at a time. Anywhere else it starts 2, as before."
+close_reason: "Measured and taken back. CI Deep took 93 minutes in its four jobs, and 97 to 108 in the runs before; the Node 26 job of a pull request took 11.3 minutes, and 8 to 10 before. Each test starts processes of its own, so two files use the four cores already."
 body: ""
