@@ -5,7 +5,7 @@ import { readFileSync, statSync, writeFileSync, createReadStream, mkdirSync } fr
 import { basename, resolve } from "node:path";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, get as getNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
+import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
 import { captureSettings, inSettingsTransaction, endOf, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withStatuses, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { SettingsSnapshot } from "./settings-snapshot.ts";
 
@@ -34,7 +34,7 @@ import type {
   BulkItemMutation,
   ItemStatus as NativeItemStatus,
 } from "@unbrained/pm-cli/sdk";
-import { callPm, invocationAuthor, withRunningClient, type PmCall } from "./pm-call.ts";
+import { callPm, invocationAuthor, readOrigin, withRunningClient, type PmCall } from "./pm-call.ts";
 import { spawnPm } from "./running-pm.ts";
 
 
@@ -1416,7 +1416,7 @@ class KeyIndex extends Map<string, string> {
   async reportOwnExport(pmRoot: string): Promise<void> {
     if (!this.first?.id || !this.first.createdAt) return;
     const { id, createdAt } = this.first;
-    const item = await getNativeCsv(id, { fields: "id,created_at" }, { pmRoot }).then((found) => found.item, () => undefined);
+    const item = await readOrigin(pmRoot, id);
     // pm also finds an item by a part of its id, but the key id needs all of it.
     if (item?.created_at !== createdAt || normalizeKeyValue(item.id) !== normalizeKeyValue(id)) return;
     console.error(

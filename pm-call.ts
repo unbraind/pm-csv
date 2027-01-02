@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SpawnSyncReturns } from "node:child_process";
-import { parseTags, preserveMutationStdinTokenFields, readSettings, resolveAuthorIdentity, type PmClient } from "@unbrained/pm-cli/sdk";
+import { get, parseTags, preserveMutationStdinTokenFields, readSettings, resolveAuthorIdentity, type PmClient } from "@unbrained/pm-cli/sdk";
 import type { CommandDefinition, CommandHandlerContext, ExtensionApi } from "@unbrained/pm-cli/sdk/authoring";
 import { spawnPm } from "./running-pm.ts";
 
@@ -74,5 +74,18 @@ export async function callPm(args: string[], maxBuffer: number): Promise<SpawnSy
     return ended(0, JSON.stringify({ id: item.id, status: item.status }), "");
   } catch (error) {
     return ended(1, "", error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * Read the id and the time of creation of an item, or nothing when it cannot be read. Inside a pm command its client does
+ * it: before pm 2026.11.23 another read would wait for the extensions that the command holds, and so for its own end.
+ */
+export async function readOrigin(pmRoot: string, id: string): Promise<{ id: string; created_at?: string } | undefined> {
+  const client = running.getStore(), options = { fields: "id,created_at" };
+  try {
+    return (await (client ? client.get(id, options) : get(id, options, { pmRoot }))).item;
+  } catch {
+    return undefined;
   }
 }

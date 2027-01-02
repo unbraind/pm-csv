@@ -6,16 +6,17 @@ status: closed
 priority: 2
 tags[2]: import,ux
 created_at: "2027-01-02T02:20:43.419Z"
-updated_at: "2027-01-02T03:21:32.526Z"
+updated_at: "2027-01-02T03:29:12.148Z"
 closed_at: "2027-01-02T02:20:51.103Z"
 completed_at: "2027-01-02T02:20:51.103Z"
 author: claude-orchestrator
 acceptance_criteria: "A plain, a streamed and an atomic import say so once, also in a dry run, when the first row is an item of the tracker with the same time of creation. Other files get no message. The structured result stays the same."
-resolution: "The import remembers the first row of the file, also when it leaves that row out, and reads the id and the time of creation of this one item through the SDK at the end of its planning. Only a file with both columns costs this read. An item that cannot be read is no reason to stop."
+resolution: "The import remembers the first row of the file, also when it leaves that row out, and reads the id and the time of creation of this one item at the end of its planning: inside a command through the client of pm, otherwise through the SDK. Only a file with both columns costs this read. An item that cannot be read is no reason to stop."
 expected_result: A message that names --key id.
 actual_result: The message names the first item and both ways to change the items.
-files[5]{path,scope}:
+files[6]{path,scope}:
   index.ts,project
+  pm-call.ts,project
   README.md,project
   test/admission-extensions.test.ts,project
   test/admission.test.ts,project

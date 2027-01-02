@@ -1,6 +1,7 @@
 /** An export of a tracker that comes back into the same tracker with `--key id`. */
 import "./support/isolated-environment.ts";
 import extension from "../index.ts";
+import { readOrigin, throughClient } from "../pm-call.ts";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import test, { type TestContext } from "node:test";
@@ -26,7 +27,7 @@ async function tracker(t: TestContext) {
     (await harness.runCommand({ command, args, pmRoot, options })).result as { imported?: number; updated?: number; errors?: string[] };
   await run("csv export", { output: file });
   return {
-    pmRoot, file, said, run, shed, roof, wall, table: readFileSync(file, "utf8"),
+    client, pmRoot, file, said, run, shed, roof, wall, table: readFileSync(file, "utf8"),
     items: async () => (await client.listAllComplete({ includeBody: true })).items.sort((a, b) => a.id < b.id ? -1 : 1),
   };
 }
@@ -121,3 +122,14 @@ for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }]
     assert.ok(said.some((line) => line.includes("Would create 3")), said.join("\n"));
   });
 }
+
+test("inside a command the client of pm reads the item, and without one the SDK does", async (t) => {
+  const { client, pmRoot, shed } = await tracker(t), read = t.mock.method(client, "get");
+  const { created_at } = (await client.get(shed)).item;
+  // With pm before 2026.11.23 another read inside a command waits for the end of the command.
+  assert.deepEqual(await throughClient(client, () => readOrigin(pmRoot, shed)), { id: shed, created_at });
+  assert.equal(read.mock.callCount(), 2);
+  assert.deepEqual(await readOrigin(pmRoot, shed), { id: shed, created_at });
+  assert.equal(await throughClient(client, () => readOrigin(pmRoot, "demo-nowhere")), undefined);
+  assert.equal(read.mock.callCount(), 3);
+});
