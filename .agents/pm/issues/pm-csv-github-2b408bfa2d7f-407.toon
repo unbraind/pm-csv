@@ -1,0 +1,21 @@
+id: pm-csv-github-2b408bfa2d7f-407
+title: Acceptance cancellation test races the PID readiness file and can skip cleanup
+description: "GH issue #407: https://github.com/unbraind/pm-csv/issues/407 · author @unbraind · created 2027-01-02T04:34:40Z · updated 2027-01-02T04:34:40Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-csv#407","github_author:unbraind"
+created_at: "2027-01-02T04:34:40Z"
+updated_at: "2027-01-02T09:20:01.009Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2027-01-02T04:34:40Z"
+github_link_only: false
+github_number: 407
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2027-01-02T04:34:40Z"
+github_url: "https://github.com/unbraind/pm-csv/issues/407"
+body: "## Observed\nThe [Node 22 npm Deep job](https://github.com/unbraind/pm-csv/actions/runs/53243932695/job/164885380972) on merged `38d7e8667352fe0d538dd1d63ea271ca9111fdd0` failed `external SIGTERM cancels a nested runner and both fixture descendants` (`test/acceptance-process.test.ts:249`): `SyntaxError: Unexpected end of JSON input`. Other three matrix jobs succeeded. This is a test-fixture problem, not an established CSV import regression. The relevant test, fixture and runner blobs are identical in the preceding main revision.\n\n## Independent deterministic evidence\n[Reader](https://github.com/unbraind/pm-csv/blob/38d7e8667352fe0d538dd1d63ea271ca9111fdd0/test/acceptance-process.test.ts#L224-L258) waits only for `existsSync(pidsFile)`, then parses it. [Writer](https://github.com/unbraind/pm-csv/blob/38d7e8667352fe0d538dd1d63ea271ca9111fdd0/test/fixtures/sleeping-process-tree.mjs#L15-L18) publishes directly with `writeFileSync`. On a real disposable file I separated its open/truncate and write steps, then executed the same existence/JSON.parse guard and the same finally reparse between them. Both throw `SyntaxError: Unexpected end of JSON input`; a sentinel after the finally parse was never reached. Finishing the write returns both expected synthetic PID values. Publishing the same bytes via a sibling temporary file and atomic rename instead keeps the readiness path absent until complete, then parses immediately.\n\nNo real cancellation or orphan process was induced by this independent probe. The hosted stack points at the finally reparse, and an empty or malformed readiness record can prevent the subsequent supervisor/outer cleanup and await from executing. The actual hosted process state is unknown.\n\n## Acceptance\n- Publish readiness atomically (or poll for a complete validated receipt), and separate malformed/missing PID record handling from guaranteed cleanup of known fixture-owned processes.\n- Regression: deterministically pause between open/truncate and write, verify the reader does not treat an incomplete receipt as readiness, and verify cleanup is reached even when parsing fails. Use inert IDs/callbacks for this particular regression.\n- Retain real rights-scoped SIGTERM/SIGINT descendant cleanup checks and test on Node 22/26; no weakening of the actual termination assertions."
