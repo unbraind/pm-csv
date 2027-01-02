@@ -82,3 +82,24 @@ test("a renamed time of creation still finds the item", async (t) => {
   assert.deepEqual([imported, updated], [0, 3]);
   assert.equal((await items()).find(({ id }) => id === roof)?.title, "Cover the new roof");
 });
+
+for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }], ["an atomic", { atomic: true }]] as const) {
+  test(`${mode} import of an own export without a key says that it makes new items`, async (t) => {
+    const { file, said, run, table, items } = await tracker(t);
+    const hints = () => said.filter((line) => line.includes("looks like an export of this tracker") && line.includes("--key id"));
+    await run("csv import", { ...options, "dry-run": true }, file);
+    assert.equal(hints().length, 1, said.join("\n"));
+    assert.equal((await run("csv import", { ...options }, file)).imported, 3);
+    assert.equal(hints().length, 2, "once for each run");
+    assert.equal((await items()).length, 6);
+    // A table of another tracker, and ids that no item can have.
+    const [header, ...rows] = table.trim().split("\n");
+    for (const changed of [rows.map((row) => row.replaceAll("T", "t")), rows.map((row) => `../../${row}`), rows.map((row) => `demo-nowhere${row.slice(row.indexOf(","))}`)]) {
+      writeFileSync(file, [header, ...changed].join("\n"));
+      await run("csv import", { ...options, "dry-run": true }, file);
+    }
+    writeFileSync(file, "title\nOnly a title\n");
+    await run("csv import", { ...options }, file);
+    assert.equal(hints().length, 2, said.join("\n"));
+  });
+}
