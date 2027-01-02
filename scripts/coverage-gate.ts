@@ -29,14 +29,10 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { availableParallelism } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-/**
- * How many test files run at the same time. A runner of GitHub does nothing else, so each core gets a file. Other hosts
- * have more to do and run 2. PM_TEST_CONCURRENCY sets another number.
- */
-const concurrency = process.env.PM_TEST_CONCURRENCY ?? (process.env.RUNNER_ENVIRONMENT === "github-hosted" ? availableParallelism() : 2);
+/** How many test files run at the same time: two, and twice as many on a runner of GitHub, which has four cores for this job alone. */
+const concurrency = 2 + 2 * Number(process.env.RUNNER_ENVIRONMENT === "github-hosted");
 
 /**
  * Minimum acceptable percentage for each coverage dimension Node reports.
