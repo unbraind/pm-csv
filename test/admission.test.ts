@@ -413,11 +413,12 @@ test("an import that starts again because of a peer says only once that the file
     writeFileSync(file, `id,title,created_at\n${own!.id},Own,${own!.created_at}\n`);
     const options = { delimiter: ",", fieldMap: {}, dryRun: false, atomic: true, admission: {},
       commitTransaction: (opts: Omit<Parameters<typeof commitWorkspaceTransaction>[0], "pmRoot">) => commitWorkspaceTransaction({ ...opts, pmRoot: root }) };
-    let peer = -1;
+    const peer: number[] = [];
+    let injected = false;
     await importCSV(root, file, { ...options, onAdmissionBoundary: async phase => {
-      if (phase === "targets_read" && peer < 0) { peer = 0; await importCSV(root, file, options); peer = hints(); }
+      if (phase === "targets_read" && !injected) { injected = true; await importCSV(root, file, options); peer.push(hints()); }
     } });
-    assert.deepEqual([peer, hints()], [1, 2], "once for the peer and once for the import that started again");
+    assert.deepEqual([...peer, hints()], [1, 2], "once for the peer and once for the import that started again");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
