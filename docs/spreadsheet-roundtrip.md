@@ -90,7 +90,7 @@ tracker regressions, including SDK and CLI writers in separate OS processes,
 delay after callback return, and takeover attempts between raw representation
 restoration and completion history. Both representation writes share a public
 SDK lease fence. Prior-state/history-prefix checks and resumable compensation
-remain CSV domain rules. SDK 2026.11.5 is the declared and tested floor;
+remain CSV domain rules. SDK 2026.11.23 is the declared and tested floor;
 [pm-cli issue 1549](https://github.com/unbraind/pm-cli/issues/1549) is closed.
 Extension-provided lock overrides retain responsibility for their own fencing,
 as specified by the SDK `LockLease` contract.
