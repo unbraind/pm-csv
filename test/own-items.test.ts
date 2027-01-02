@@ -102,7 +102,7 @@ for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }]
     writeFileSync(file, [header, rows[0]!.replace("demo-", "other-"), ...rows.slice(1)].join("\n"));
     await run("csv import", { ...options, "dry-run": true }, file);
     // A table of another tracker, ids that no item can have, an option instead of an id, and an id without its prefix.
-    for (const changed of [rows.map((row) => `--help${row.slice(row.indexOf(","))}`), rows.map((row) => row.slice("demo-".length)), rows.map((row) => row.replaceAll("T", "t")), rows.map((row) => `../../${row}`), rows.map((row) => `demo-nowhere${row.slice(row.indexOf(","))}`)]) {
+    for (const changed of [rows.map((row) => `--help${row.slice(row.indexOf(","))}`), rows.map((row) => `demo-\0${row.slice(row.indexOf(","))}`), rows.map((row) => row.slice("demo-".length)), rows.map((row) => row.replaceAll("T", "t")), rows.map((row) => `../../${row}`), rows.map((row) => `demo-nowhere${row.slice(row.indexOf(","))}`)]) {
       writeFileSync(file, [header, ...changed].join("\n"));
       await run("csv import", { ...options, "dry-run": true }, file);
     }

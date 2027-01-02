@@ -5,7 +5,7 @@ import { readFileSync, statSync, writeFileSync, createReadStream, mkdirSync } fr
 import { basename, resolve } from "node:path";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
+import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, get as getNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
 import { captureSettings, inSettingsTransaction, endOf, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withStatuses, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { SettingsSnapshot } from "./settings-snapshot.ts";
 
@@ -1413,14 +1413,12 @@ class KeyIndex extends Map<string, string> {
    * a new item then, which is rarely what someone wants who edited an export. One item is read for it, and an item that
    * cannot be read is no reason to stop an import.
    */
-  async reportOwnExport(pmRoot: string, call: PmCall = callPm): Promise<void> {
-    const { id, createdAt } = this.first ?? { id: "", createdAt: "" };
-    if (!id || !createdAt || id.startsWith("-")) return;
-    const { status, stdout } = await call(["--path", pmRoot, "get", id, "--json", "--full"], pmListMaxBuffer());
-    if (status !== 0) return;
-    const { item } = JSON.parse(stdout) as { item: PmItem };
+  async reportOwnExport(pmRoot: string): Promise<void> {
+    if (!this.first?.id || !this.first.createdAt) return;
+    const { id, createdAt } = this.first;
+    const item = await getNativeCsv(id, { fields: "id,created_at" }, { pmRoot }).then((found) => found.item, () => undefined);
     // pm also finds an item by a part of its id, but the key id needs all of it.
-    if (normalizeKeyValue(item.id) !== normalizeKeyValue(id) || item.created_at !== createdAt) return;
+    if (item?.created_at !== createdAt || normalizeKeyValue(item.id) !== normalizeKeyValue(id)) return;
     console.error(
       `This file looks like an export of this tracker: its first row is ${item.id}. Without --key every row means a new item. ` +
         "To change the items themselves, use --key id, or pm csv checkout and pm csv apply.",
