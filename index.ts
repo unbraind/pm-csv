@@ -5,7 +5,7 @@ import { readFileSync, statSync, writeFileSync, createReadStream, mkdirSync } fr
 import { basename, resolve } from "node:path";
 import type { SpawnSyncReturns } from "node:child_process";
 import { createHash } from "node:crypto";
-import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, getActiveExtensionRegistrations, locateItem, readLocatedItem, resolveItemTypeRegistry, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
+import { certifyCompleteListResult, inspectCompleteListResult, listAllComplete, readSettingsWithMetadata, readWorkspaceTransaction, resolveRuntimeFieldRegistry, create as createNativeCsv, update as updateNativeCsv, resolveRuntimeStatusRegistry, isTerminalStatus, type WorkspaceTransactionJournal } from "@unbrained/pm-cli/sdk";
 import { captureSettings, inSettingsTransaction, endOf, normalizePinnedStatus, pinCreateDefaults, readPinnedSettings as readSettings, rethrowSettingsChange, settingsDigest, useSettings, verifySettings, withStatuses, withSettings, withSettingsFence } from "./settings-snapshot.ts";
 import type { SettingsSnapshot } from "./settings-snapshot.ts";
 
@@ -1400,20 +1400,27 @@ class KeyIndex extends Map<string, string> {
   private readonly own = new Map<string, { id: string; createdAt: string }>();
   /** Own items whose id a row has without their time of creation, so the row means another item. */
   private readonly others: string[] = [];
-  private looked = false;
+  /** The id and the time of creation in the first row of the file. */
+  private first: { id: string; createdAt: string } | undefined;
+
+  /** Remember the first row, also when the import leaves it out. */
+  see(id: string, createdAt: string): void {
+    this.first ??= { id, createdAt: createdAt.trim() };
+  }
 
   /**
-   * Say that a file is an export of this tracker when its first row is one of the items. Without a key every row
-   * becomes a new item, which is rarely what someone wants who edited an export. One item is read for it, not all.
+   * Say that a file without a key is an export of this tracker when its first row is one of the items. Every row becomes
+   * a new item then, which is rarely what someone wants who edited an export. One item is read for it, and an item that
+   * cannot be read is no reason to stop an import.
    */
-  async lookAtFirst(pmRoot: string, id: string, createdAt: string): Promise<void> {
-    if (this.looked) return;
-    this.looked = true;
-    // An id becomes a part of a path, so text from a file must not be able to lead out of the tracker.
-    if (!/^[\p{L}\p{N}_-]+$/u.test(id) || !createdAt) return;
-    const settings = await readSettings(pmRoot);
-    const item = await locateItem(pmRoot, id, settings.id_prefix, settings.item_format, resolveItemTypeRegistry(settings, getActiveExtensionRegistrations()).type_to_folder);
-    if (item === null || (await readLocatedItem(item, { schema: settings.schema })).document.metadata.created_at !== createdAt.trim()) return;
+  async reportOwnExport(pmRoot: string, call: PmCall = callPm): Promise<void> {
+    const { id, createdAt } = this.first ?? { id: "", createdAt: "" };
+    if (!id || !createdAt || id.startsWith("-")) return;
+    const { status, stdout } = await call(["--path", pmRoot, "get", id, "--json", "--full"], pmListMaxBuffer());
+    if (status !== 0) return;
+    const { item } = JSON.parse(stdout) as { item: PmItem };
+    // pm also finds an item by a part of its id, but the key id needs all of it.
+    if (normalizeKeyValue(item.id) !== normalizeKeyValue(id) || item.created_at !== createdAt) return;
     console.error(
       `This file looks like an export of this tracker: its first row is ${item.id}. Without --key every row means a new item. ` +
         "To change the items themselves, use --key id, or pm csv checkout and pm csv apply.",
@@ -1483,6 +1490,7 @@ async function processImportRow(
 ): Promise<void> {
   const { get, parsed } = rowFields(headers, row);
   links.see(get("id"));
+  keyIndex.see(get("id"), get("created_at"));
 
   if (!parsed.title) {
     const msg = `Row ${lineNo}: skipping — 'title' is empty`;
@@ -1499,7 +1507,6 @@ async function processImportRow(
     return;
   }
 
-  if (!opts.keyField) await keyIndex.lookAtFirst(pmRoot, get("id"), get("created_at"));
   const keyValue = opts.keyField ? get(opts.keyField) : "";
   const existingId = keyValue ? keyIndex.find(opts.keyField!, keyValue, get("created_at")) : undefined;
 
@@ -1683,6 +1690,7 @@ async function processImportRows(
     await processImportRow(pmRoot, headers, dataRows[rowIndex], lineNo, opts, keyIndex, result, links);
   }
   keyIndex.reportOthers();
+  if (!opts.keyField) await keyIndex.reportOwnExport(pmRoot);
   await writeOpenLinks(pmRoot, links, result);
 }
 
@@ -2133,6 +2141,7 @@ async function importCSVAtomicInternal(
     // Compute the field accessor once and reuse for both `parsed` and the
     // --key value (previously rowFields() was called twice per row).
     const { get, parsed } = rowFields(resolvedHeaders.headers, row);
+    keyIndex.see(get("id"), get("created_at"));
 
     if (!parsed.title) {
       console.error(`Row ${lineNo}: skipping — 'title' is empty`);
@@ -2144,7 +2153,6 @@ async function importCSVAtomicInternal(
       result.filtered++;
       continue;
     }
-    if (!opts.keyField) await keyIndex.lookAtFirst(pmRoot, get("id"), get("created_at"));
     const keyValue = opts.keyField ? get(opts.keyField) : "";
     const normalizedKey = keyValue ? normalizeKeyValue(keyValue) : "";
     // In-batch duplicate-key guard: an earlier planned CREATE in this run
@@ -2181,6 +2189,7 @@ async function importCSVAtomicInternal(
     }
   }
   keyIndex.reportOthers();
+  if (!opts.keyField) await keyIndex.reportOwnExport(pmRoot);
 
   // Recheck current scope before the SDK can reuse a committed journal receipt.
   if (bindings.size && (planned.length !== bindings.size || planned.some(row => !bindings.has(row.rowIndex)))) {
@@ -2458,6 +2467,7 @@ async function importCSVStreaming(pmRoot: string, filePath: string, opts: CsvImp
     await processImportRow(pmRoot, headers, row, lineNo, opts, keyIndex, result, links);
   });
   keyIndex.reportOthers();
+  if (!opts.keyField) await keyIndex.reportOwnExport(pmRoot);
   await writeOpenLinks(pmRoot, links, result);
 
   return result;

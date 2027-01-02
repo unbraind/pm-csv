@@ -57,6 +57,24 @@ async function fixture(format: "toon" | "json_markdown", name: string) {
   return { root, id: item.item.id, file: join(root, "input.csv"), activations: join(root, "activations.log") };
 }
 
+for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }], ["an atomic", { atomic: true }]] as const) {
+  test(`${mode} import knows an own item of an installed type with fields that only the package knows`, async t => {
+    const f = await fixture("toon", "FixtureBridge"), said: string[] = [];
+    const harness = await createExtensionTestHarness(extension, { name: "pm-csv", capabilities: ["commands", "importers", "schema"] });
+    t.mock.method(console, "error", (line: string) => { said.push(line); });
+    try {
+      const { item } = await get(f.id, { full: true }, { pmRoot: f.root });
+      writeFileSync(f.file, `id,title,type,created_at\n${f.id},Own,FixtureBridge,${item.created_at}\n`);
+      const hints = () => said.filter(line => line.includes(`its first row is ${f.id}.`)).length;
+      await harness.runCommand({ command: "csv import", args: [f.file], pmRoot: f.root, options: { ...options, "dry-run": true } });
+      assert.equal(hints(), 1, said.join("\n"));
+      await importCSV(f.root, f.file, { delimiter: ",", fieldMap: {}, dryRun: true, ...options,
+        commitTransaction: opts => commitWorkspaceTransaction({ ...opts, pmRoot: f.root }) });
+      assert.equal(hints(), 2, said.join("\n"));
+    } finally { await harness.deactivate(); rmSync(f.root, { recursive: true, force: true }); }
+  });
+}
+
 for (const format of ["toon", "json_markdown"] as const) for (const injected of [false, true]) {
   test(`installed schema admission preserves opaque fields/history (${format}, ${injected ? "injected" : "direct"})`, async () => {
     const f = await fixture(format, "FixtureBridge");
