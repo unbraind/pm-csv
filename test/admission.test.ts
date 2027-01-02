@@ -403,6 +403,25 @@ test("overlapping agents adopt the peer's durable admitted identities and report
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("an import that starts again because of a peer says only once that the file is an own export", async t => {
+  const root = fixture(), file = join(root, "input.csv"), said: string[] = [];
+  t.mock.method(console, "error", (line: string) => { said.push(line); });
+  const hints = () => said.filter(line => line.includes("looks like an export of this tracker")).length;
+  try {
+    await create({ title: "Own" }, { pmRoot: root });
+    const [own] = (await listAllComplete({}, { pmRoot: root })).items;
+    writeFileSync(file, `id,title,created_at\n${own!.id},Own,${own!.created_at}\n`);
+    const options = { delimiter: ",", fieldMap: {}, dryRun: false, atomic: true, admission: {},
+      commitTransaction: (opts: Omit<Parameters<typeof commitWorkspaceTransaction>[0], "pmRoot">) => commitWorkspaceTransaction({ ...opts, pmRoot: root }) };
+    const peer: number[] = [];
+    let injected = false;
+    await importCSV(root, file, { ...options, onAdmissionBoundary: async phase => {
+      if (phase === "targets_read" && !injected) { injected = true; await importCSV(root, file, options); peer.push(hints()); }
+    } });
+    assert.deepEqual([...peer, hints()], [1, 2], "once for the peer and once for the import that started again");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("a foreign keyed creation and a peer edit during compensation never get overwritten", async () => {
   const root = fixture(), file = join(root, "input.csv");
   try {

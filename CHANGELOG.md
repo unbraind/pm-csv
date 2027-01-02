@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Say that an import without a key copies the items of an own export ([pm-csv-hint-own-export](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/features/pm-csv-hint-own-export.toon))
+
 ### Fixed
 
 - An edited export comes back with --key id as copies of all items ([pm-csv-own-items-by-id](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-own-items-by-id.toon))

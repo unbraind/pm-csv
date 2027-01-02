@@ -1,12 +1,13 @@
 /** An export of a tracker that comes back into the same tracker with `--key id`. */
 import "./support/isolated-environment.ts";
 import extension from "../index.ts";
+import { readOrigin, throughClient } from "../pm-call.ts";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import test, { type TestContext } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 /** A tracker with three linked items, and the import and export of the package. */
@@ -26,7 +27,7 @@ async function tracker(t: TestContext) {
     (await harness.runCommand({ command, args, pmRoot, options })).result as { imported?: number; updated?: number; errors?: string[] };
   await run("csv export", { output: file });
   return {
-    file, said, run, shed, roof, wall, table: readFileSync(file, "utf8"),
+    client, pmRoot, file, said, run, shed, roof, wall, table: readFileSync(file, "utf8"),
     items: async () => (await client.listAllComplete({ includeBody: true })).items.sort((a, b) => a.id < b.id ? -1 : 1),
   };
 }
@@ -81,4 +82,54 @@ test("a renamed time of creation still finds the item", async (t) => {
   const { imported, updated } = await run("csv import", { key: "id", map: "Created=created_at" }, file);
   assert.deepEqual([imported, updated], [0, 3]);
   assert.equal((await items()).find(({ id }) => id === roof)?.title, "Cover the new roof");
+});
+
+for (const [mode, options] of [["a plain", {}], ["a streamed", { stream: true }], ["an atomic", { atomic: true }]] as const) {
+  test(`${mode} import of an own export without a key says that it makes new items`, async (t) => {
+    const { file, said, run, table, items } = await tracker(t);
+    const hints = () => said.filter((line) => line.includes("looks like an export of this tracker") && line.includes("--key id"));
+    await run("csv import", { ...options, "dry-run": true }, file);
+    assert.equal(hints().length, 1, said.join("\n"));
+    assert.equal((await run("csv import", { ...options }, file)).imported, 3);
+    assert.equal(hints().length, 2, "once for each run");
+    assert.equal((await items()).length, 6);
+    const [header, ...rows] = table.trim().split("\n");
+    // The first row counts although the import leaves it out, and only the first one.
+    const column = header!.split(",").indexOf("title"), untitled = rows[0]!.split(",").map((cell, index) => index === column ? "" : cell).join(",");
+    writeFileSync(file, [header, untitled, ...rows.slice(1)].join("\n"));
+    await run("csv import", { ...options, "dry-run": true }, file);
+    assert.equal(hints().length, 3, said.join("\n"));
+    assert.ok(hints()[2]!.includes(`first row is ${rows[0]!.slice(0, rows[0]!.indexOf(","))}.`));
+    writeFileSync(file, [header, rows[0]!.replace("demo-", "other-"), ...rows.slice(1)].join("\n"));
+    await run("csv import", { ...options, "dry-run": true }, file);
+    // A table of another tracker, ids that no item can have, an option instead of an id, and an id without its prefix.
+    for (const changed of [rows.map((row) => `--help${row.slice(row.indexOf(","))}`), rows.map((row) => `demo-\0${row.slice(row.indexOf(","))}`), rows.map((row) => row.slice("demo-".length)), rows.map((row) => row.replaceAll("T", "t")), rows.map((row) => `../../${row}`), rows.map((row) => `demo-nowhere${row.slice(row.indexOf(","))}`)]) {
+      writeFileSync(file, [header, ...changed].join("\n"));
+      await run("csv import", { ...options, "dry-run": true }, file);
+    }
+    writeFileSync(file, "title\nOnly a title\n");
+    await run("csv import", { ...options }, file);
+    assert.equal(hints().length, 3, said.join("\n"));
+  });
+
+  test(`${mode} import goes on when the item of the first row cannot be read`, async (t) => {
+    const { pmRoot, file, said, run, table } = await tracker(t);
+    const first = table.split("\n")[1]!, id = first.slice(0, first.indexOf(","));
+    const [path] = globSync(`*/${id}.toon`, { cwd: pmRoot });
+    writeFileSync(join(pmRoot, path!), "id: [broken");
+    assert.equal((await run("csv import", { ...options, "dry-run": true }, file)).errors?.length ?? 0, 0, said.join("\n"));
+    assert.ok(!said.some((line) => line.includes("looks like an export")), said.join("\n"));
+    assert.ok(said.some((line) => line.includes("Would create 3")), said.join("\n"));
+  });
+}
+
+test("inside a command the client of pm reads the item, and without one the SDK does", async (t) => {
+  const { client, pmRoot, shed } = await tracker(t), read = t.mock.method(client, "get");
+  const { created_at } = (await client.get(shed)).item;
+  // With pm before 2026.11.23 another read inside a command waits for the end of the command.
+  assert.deepEqual(await throughClient(client, () => readOrigin(pmRoot, shed)), { id: shed, created_at });
+  assert.equal(read.mock.callCount(), 2);
+  assert.deepEqual(await readOrigin(pmRoot, shed), { id: shed, created_at });
+  assert.equal(await throughClient(client, () => readOrigin(pmRoot, "demo-nowhere")), undefined);
+  assert.equal(read.mock.callCount(), 3);
 });
