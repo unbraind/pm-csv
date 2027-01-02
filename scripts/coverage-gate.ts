@@ -29,7 +29,14 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+
+/**
+ * How many test files run at the same time. A runner of GitHub does nothing else, so each core gets a file. Other hosts
+ * have more to do and run 2. PM_TEST_CONCURRENCY sets another number.
+ */
+const concurrency = process.env.PM_TEST_CONCURRENCY ?? (process.env.RUNNER_ENVIRONMENT === "github-hosted" ? availableParallelism() : 2);
 
 /**
  * Minimum acceptable percentage for each coverage dimension Node reports.
@@ -260,7 +267,7 @@ const result = spawnSync(
   process.execPath,
   [
     "--test",
-    "--test-concurrency=2",
+    `--test-concurrency=${concurrency}`,
     "--experimental-test-coverage",
     // Scope the report to exactly the files the presence check requires. Passing
     // the enumerated paths rather than a directory glob keeps the two in step by
