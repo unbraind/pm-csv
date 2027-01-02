@@ -65,7 +65,7 @@
     "ignore": []
   },
   "peerDependencies": {
-    "@unbrained/pm-cli": ">=2026.11.5"
+    "@unbrained/pm-cli": ">=2026.11.23"
   },
   "devDependencies": {
     "@babel/eslint-parser": "8.1.8",

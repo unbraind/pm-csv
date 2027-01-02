@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Name pm 2026.11.23 as the oldest supported version ([pm-csv-minimum-pm](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-minimum-pm.toon))
 - An edited export comes back with --key id as copies of all items ([pm-csv-own-items-by-id](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-own-items-by-id.toon))
 - An export of a large tracker fails at a read limit of 16 MiB ([pm-csv-large-export](https://github.com/unbraind/pm-csv/blob/main/.agents/pm/issues/pm-csv-large-export.toon))
 
